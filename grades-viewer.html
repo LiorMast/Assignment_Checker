@@ -1603,6 +1603,7 @@ function buildXlsx() {
 /**
  * The publish edition (grades_publish_template.xlsx): only the grades sheet, without the manual-review and
  * group columns, styled like the course workbook. Nothing internal (details, review notes, grader-data) goes in it.
+ * Its comments table lists only the comments that some student got.
  */
 function buildPublishXlsx() {
   const { meta } = state.base;
@@ -1623,7 +1624,9 @@ function buildPublishXlsx() {
     main.set(3 + i, 1, gradeOf(r), CENTER);
     main.set(3 + i, 2, numbers.length === 1 ? numbers[0] : numbers.join(','), CENTER_WRAP);
   });
-  comments.forEach((c, i) => {
+  // Only the comments some student got (after the hand edits); numbers are kept, so gaps are expected.
+  const used = new Set(results.flatMap((r) => r.flags.map((f) => f.no)));
+  comments.filter((c) => used.has(c.no)).forEach((c, i) => {
     main.set(3 + i, 4, c.no, RIGHT);
     main.set(3 + i, 5, c.text, RIGHT_WRAP);
     main.set(3 + i, 6, pointsLabel(c), RIGHT);

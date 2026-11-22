@@ -553,6 +553,58 @@ test.describe('hand edits (grade-edits.json)', () => {
     expect(reopened).toEqual([edits, 0, 3]);
     expect(errors).toEqual([]);
   });
+
+  test('grades-viewer.html: the publish download has only the grades and the used comments', async ({ page }, info) => {
+    // Edits that change which comments are used: one is removed everywhere, one hand-added comment is given, one isn't.
+    const edits: GradeEdits = {
+      version: 1,
+      comments: { [no('NO_HEADER')]: { points: 4 }, 201: { text: 'הערה ידנית', points: 3 }, 202: { text: 'לא בשימוש', points: 2 } },
+      groups: { cgroup01: { flags: { [no('BOX_NO_LIST')]: null } }, '444444442': { flags: { 201: {} } } },
+    };
+    const file = info.outputPath('grades.xlsx');
+    await writeWorkbook(file, ex, results, edits);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('dialog', (d) => d.accept());
+    await page.goto(pathToFileURL(path.join(ROOT, 'grades-viewer.html')).href);
+    await page.setInputFiles('#file', file);
+    await expect(page.locator('.item')).toHaveCount(3);
+
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-publish')]);
+    expect(download.suggestedFilename()).toBe('grades_publish_ex1.xlsx');
+    const to = info.outputPath('publish.xlsx');
+    await download.saveAs(to);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(to);
+    expect(workbook.worksheets.map((s) => s.name)).toEqual([ex.sheetName]); // nothing internal
+    const sheet = workbook.worksheets[0];
+    const cell = (row: number, col: number) => sheet.getRow(row).getCell(col).value ?? null;
+    const column = (col: number) => {
+      const values: unknown[] = [];
+      for (let row = 3; row <= sheet.rowCount; row++) if (cell(row, col) !== null) values.push(cell(row, col));
+      return values;
+    };
+
+    // The grades: one row per student, with the edits applied.
+    const applied = applyEdits(results, comments, edits);
+    const [g1, g2, solo] = applied.results;
+    const nos = (r: StudentResult) => {
+      const list = r.flags.map((f) => f.no);
+      return list.length === 1 ? list[0] : list.join(',');
+    };
+    expect(column(2)).toEqual([gradeOf(g1), gradeOf(g1), ...(gradeOf(g2) === undefined ? [] : [gradeOf(g2)]), gradeOf(solo)]);
+    expect([cell(3, 3), cell(4, 3), cell(5, 3), cell(6, 3)]).toEqual([nos(g1), nos(g1), nos(g2), nos(solo)]);
+
+    // The comments table: only the comments some student got, in table order, with their (edited) numbers and points.
+    const used = [no('NO_HEADER'), no('FEW_BOXES'), no('NO_RTL'), 201].sort((a, b) => a - b);
+    expect(column(5)).toEqual(used);
+    expect(column(5)).not.toContain(no('BOX_NO_LIST'));
+    expect(column(5)).not.toContain(202);
+    const row = (n: number) => 3 + used.indexOf(n);
+    expect([cell(row(no('NO_HEADER')), 6), cell(row(no('NO_HEADER')), 7)]).toEqual([C.NO_HEADER.text, 4]);
+    expect([cell(row(201), 6), cell(row(201), 7)]).toEqual(['הערה ידנית', 3]);
+    expect(errors).toEqual([]);
+  });
 });
 
 function edit(file: string, edits: Edit[]) {
