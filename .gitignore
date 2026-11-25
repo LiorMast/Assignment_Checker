@@ -1,6 +1,7 @@
 node_modules/
 # Student data and generated output
 exercise 2/exercise 2 last year grades.xlsx
+exercise 3/last_year_grades_ex3.xlsx
 groups.xlsx
 submissions/
 manual-submissions/*
@@ -12,3 +13,4 @@ test-results/
 
 # Gmail credentials for npm run fetch
 .env
+~$*

@@ -28,7 +28,8 @@ const R = (name: string) => `[data-grader~="${name}"]`;
  * with what the spec asks for there: cards per row and whether the versions area shows.
  */
 const WIDTHS = [
-  { name: 'xs', width: 400, perRow: 1, versions: false },
+  // A small phone (iPhone SE): an image held to a px max-width that fits at 400px can stick out here (cgroup64).
+  { name: 'xs', width: 375, perRow: 1, versions: false },
   { name: 'sm', width: 650, perRow: 2, versions: false },
   { name: 'md', width: 850, perRow: 2, versions: true },
   { name: 'lg', width: 1100, perRow: 3, versions: true },
@@ -142,6 +143,11 @@ export async function gradeEx2(site: Site, g: Grader) {
       }));
       if (!s.h1) g.flag(C.NO_H1, s.other ? `נעשה שימוש בתגית ${s.other}` : undefined);
     });
+    await g.check('אזור הכותרת בתוך שורה (row)', async () => {
+      if (!bootstrap?.gridElements) return; // no Bootstrap grid at all: NO_BOOTSTRAP
+      const inRow = await header.evaluate((el) => !!el.closest('.row') || !!el.querySelector('.row'));
+      if (!inRow) g.flag(C.HEADER_NO_ROW, regions.header.desc);
+    });
     await g.check('תמונת הכותרת', async () => {
       if (!regions.headerImage) g.flag(C.NO_HEADER_IMG);
     });
@@ -169,6 +175,10 @@ export async function gradeEx2(site: Site, g: Grader) {
         return what.length ? [`${c.label}: ${what.join(', ')}`] : [];
       });
       if (parts.length) g.flag(C.CARD_CONTENT, summarize(parts));
+    });
+    await g.check('סדר הרכיבים בכרטיס', async () => {
+      const first = regions.cardInfo.filter((c) => c.versionsFirst);
+      if (first.length) g.flag(C.CARD_ORDER, `אזור הגרסאות לפני רשימת הלינקים: ${summarize(first.map((c) => c.label))}`);
     });
     await g.check('כרטיס של Bootstrap (card)', async () => {
       const plain = regions.cardInfo.filter((c) => !c.bootstrapCard);
@@ -270,8 +280,9 @@ export async function gradeEx2(site: Site, g: Grader) {
       if (!regions.popularInfo.heading) g.flag(C.POPULAR_NO_TITLE, regions.popularInfo.text ? 'הטקסט אינו בתגית כותרת (h1–h6)' : undefined);
     });
     await g.check('שש תמונות של שפות', async () => {
-      const n = regions.popularInfo.images;
-      if (n < 6) g.flag(C.POPULAR_FEW_IMGS, `נמצאו ${n} תמונות`, { times: 6 - n });
+      // The same picture twice is one language (cgroup55).
+      const { images: n, distinct } = regions.popularInfo;
+      if (distinct < 6) g.flag(C.POPULAR_FEW_IMGS, `נמצאו ${n} תמונות${n > distinct ? `, מהן ${n - distinct} כפולות` : ''}`, { times: 6 - distinct });
     });
     if (measured && regions.popularInfo.images >= 2) {
       await g.check('התמונות בשורה אחת ומתחלקות שווה בכל גודל מסך', async () => checkPopularRow(snaps as Record<WidthName, Snapshot>, g));
@@ -425,6 +436,8 @@ interface CardInfo {
   bootstrapCard: boolean;
   missing: string[];
   versions: { table: boolean; hideClasses: boolean; firstRow: string } | null;
+  /** The versions area comes before the list of useful links. */
+  versionsFirst: boolean;
 }
 interface Regions {
   page: Region;
@@ -434,7 +447,8 @@ interface Regions {
   cards: Region & { count: number };
   cardInfo: CardInfo[];
   popular: Region;
-  popularInfo: { heading: boolean; text: boolean; images: number };
+  /** `distinct`: images with different files. */
+  popularInfo: { heading: boolean; text: boolean; images: number; distinct: number };
 }
 
 /**
@@ -578,9 +592,11 @@ function tagRegions(page: Page): Promise<Regions> {
         if (display.test(el.getAttribute('class') ?? '')) hideClasses = true;
       }
       tag(block, 'versions');
+      const links = all('ul, ol', card).find((l) => l.querySelectorAll('a[href]').length >= 2 && !block?.contains(l));
       return {
         label,
         desc: describe(card),
+        versionsFirst: !!block && !!links && !!(block.compareDocumentPosition(links) & Node.DOCUMENT_POSITION_FOLLOWING),
         // Bootstrap 5's card variables (Bootstrap 4, reported on its own, has the class without them).
         bootstrapCard:
           getComputedStyle(card).getPropertyValue('--bs-card-spacer-y').trim() !== '' ||
@@ -616,6 +632,7 @@ function tagRegions(page: Page): Promise<Regions> {
         heading: !!popular && (popular.matches('h1, h2, h3, h4, h5, h6') || !!popular.querySelector('h1, h2, h3, h4, h5, h6')),
         text: text(popular) !== '',
         images: popularImgs.length,
+        distinct: new Set(popularImgs.map((img) => (img as HTMLImageElement).src || img.outerHTML)).size,
       },
     };
   });
@@ -834,13 +851,11 @@ function snapshot(page: Page): Promise<Omit<Snapshot, 'overflowing'>> {
         return r.width > 0 && r.height > 0 && (r.right > iw + 1 || r.left < -1) && getComputedStyle(el).position !== 'fixed';
       });
       const outer = out.filter((el) => !out.includes(el.parentElement!));
+      // Only the image itself sticking out is an image's fault: an element that merely holds the images
+      // can stick out for its own reasons (cgroup62: a row whose column lost its padding).
       overflowers = outer.map((el) => ({
         desc: describe(el),
-        cause: el.closest('[data-grader~="header-img"]') || el.querySelector('[data-grader~="header-img"]')
-          ? 'header-img'
-          : el.closest('[data-grader~="popular-img"]') || el.querySelector('[data-grader~="popular-img"]')
-            ? 'popular-img'
-            : 'other',
+        cause: el.closest('[data-grader~="header-img"]') ? 'header-img' : el.closest('[data-grader~="popular-img"]') ? 'popular-img' : 'other',
       }));
     }
 
@@ -969,7 +984,7 @@ function rowShapeOk(row: VersionsSnap['rows'][number]): boolean {
 function checkVersionsGrid(snaps: Record<WidthName, Snapshot>, g: Grader) {
   const blocks = shownVersions(snaps);
   if (!blocks.length) return;
-  const badShape = blocks.filter((b) => b.rows.length < 3 || !b.rows.every(rowShapeOk));
+  const badShape = blocks.filter((b) => !b.rows.every(rowShapeOk));
   if (badShape.length) {
     const b = badShape[0];
     const cells = b.rows.map((r) => r.cells.length).join('+');
@@ -977,6 +992,9 @@ function checkVersionsGrid(snaps: Record<WidthName, Snapshot>, g: Grader) {
     g.flag(C.VERSIONS_SHAPE, `${b.label}: ${b.rows.length} שורות, תאים בכל שורה: ${cells}${stacked ? ' (התאים זה מתחת לזה)' : ''}`);
     return;
   }
+  // Rows and cells right, a version missing (cgroup62): content, not the grid.
+  const few = blocks.filter((b) => b.rows.length < 3);
+  if (few.length) g.flag(C.VERSIONS_FEW_ROWS, summarize(few.map((b) => `${b.label}: ${b.rows.length} שורות`)));
   const cells = blocks.flatMap((b) => b.rows.flatMap((r) => r.cells));
   const missing = [cells.some((c) => !c.border) && 'מסגרת', cells.some((c) => !c.padding) && 'ריפוד'].filter(Boolean);
   if (missing.length) g.flag(C.VERSIONS_CELLS, `לתאים חסרים: ${missing.join(' ו')}`);

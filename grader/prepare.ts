@@ -1,9 +1,10 @@
 import AdmZip from 'adm-zip';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { classifyLinks, extractLinks, findGroup, findStudentIds } from './mail-parse';
 import { loadRoster, type Roster } from './roster';
-import { exerciseNumber } from './schedule';
+import { exerciseNumber, loadSchedule, type ScheduleEntry } from './schedule';
 import { ROOT, groupsFile, manifestPath, manualDir, submissionsDir, workDir } from './paths';
 import type { GroupRecord, Submission } from './types';
 
@@ -39,8 +40,13 @@ export async function prepare(exercise: string): Promise<PrepareReport> {
     const rootDir = path.join(work, id);
     const submission: Submission = { id, source: name, ...(manual ? { manual } : {}) };
     // The roster decides who is in the group; without it, the IDs from the mail.
-    const students = roster?.groups.get(id)?.map((s) => s.id) ?? groups[id]?.students ?? [];
-    if (findGroup(id) === id) Object.assign(submission, { group: id, students });
+    const rosterStudents = roster?.groups.get(id);
+    const students = rosterStudents?.map((s) => s.id) ?? groups[id]?.students ?? [];
+    const studentNames = rosterStudents?.map((s) => s.name).filter(Boolean) ?? [];
+    const studentEmails = rosterStudents?.map((s) => s.email).filter(Boolean) ?? [];
+    if (findGroup(id) === id) {
+      Object.assign(submission, { group: id, students, ...(studentNames.length ? { studentNames } : {}), ...(studentEmails.length ? { studentEmails } : {}) });
+    }
     const record = groups[id];
     const links = manual ? readLinksFile(path.dirname(from)) : undefined;
     if (record) {
@@ -54,9 +60,15 @@ export async function prepare(exercise: string): Promise<PrepareReport> {
     try {
       importEntry(from, rootDir);
       extractNestedZips(rootDir);
-      const entry = findEntryHtml(rootDir);
+      // Without an index.html, the page the mailed view link opens is the home page.
+      const entry = findEntryHtml(rootDir, record?.viewUrl ?? links?.viewUrl);
       if (entry) Object.assign(submission, { rootDir, entry: toPosix(path.relative(rootDir, entry)) });
       else submission.error = 'לא נמצא קובץ HTML בהגשה';
+      const before = submission.group ? previousSubmission(exercise, submission.group) : undefined;
+      if (before && siteFingerprint(rootDir) && siteFingerprint(rootDir) === siteFingerprint(before.zip)) {
+        submission.previousExercise = before.exercise;
+        warnings.push(`${id}: the same HTML/CSS files as the group's ${before.exercise} submission – graded as not handed in`);
+      }
       const names = [path.basename(from), ...fs.readdirSync(rootDir), ...(record?.zipUrl ? [record.zipUrl.replace(/%20/g, ' ')] : [])];
       const foreign = submission.group ? foreignGroups(names, submission.group, roster) : [];
       if (foreign.length) {
@@ -170,6 +182,44 @@ export function foreignGroups(names: string[], group: string, roster?: Pick<Rost
   return [...new Set(ids.map((id) => roster.byId.get(id)).filter((g): g is string => !!g && g !== group))].sort();
 }
 
+/** The exercise published before `exercise` in exercises/schedule.md (ex2 → ex1, ex5b → ex5a). */
+export function previousExercise(exercise: string, schedule: ScheduleEntry[] = loadSchedule()): string | undefined {
+  const keys = [...schedule].sort((a, b) => a.publish.getTime() - b.publish.getTime()).map((e) => e.key);
+  const index = keys.indexOf(exercise.toLowerCase());
+  return index > 0 ? keys[index - 1] : undefined;
+}
+
+/** The group's zip for the previous exercise: the hand-added one, else the mailed one. */
+function previousSubmission(exercise: string, group: string): { exercise: string; zip: string } | undefined {
+  const before = previousExercise(exercise);
+  if (!before) return undefined;
+  const zip = manualSubmissions(before, []).get(group) ?? path.join(submissionsDir(before), `${group}.zip`);
+  return fs.existsSync(zip) ? { exercise: before, zip } : undefined;
+}
+
+/**
+ * The site's HTML and CSS contents, independent of folder and zip names: equal fingerprints mean
+ * the same pages and styles (e.g. last exercise's folder zipped again). Takes a zip or a folder;
+ * '' when there are no pages.
+ */
+export function siteFingerprint(zipOrDir: string): string {
+  if (!fs.existsSync(zipOrDir)) return '';
+  const site = /\.(html?|css)$/i;
+  const contents = fs.statSync(zipOrDir).isDirectory()
+    ? listFiles(zipOrDir)
+        .filter((f) => site.test(f))
+        .map((f) => fs.readFileSync(f))
+    : new AdmZip(zipOrDir)
+        .getEntries()
+        .filter((e) => !e.isDirectory && site.test(e.entryName) && !e.entryName.split(/[\\/]/).some((p) => JUNK.has(p.toLowerCase())))
+        .map((e) => e.getData());
+  if (!contents.some((c) => /<html|<body|<head/i.test(c.toString('utf8')))) return '';
+  return contents
+    .map((c) => crypto.createHash('sha256').update(c).digest('hex'))
+    .sort()
+    .join(',');
+}
+
 /** Mail details written by `npm run fetch` (empty when the zips were put there by hand). */
 function loadGroups(exercise: string): Record<string, GroupRecord> {
   const file = groupsFile(exercise);
@@ -242,17 +292,40 @@ function extractNestedZips(dir: string, depth = 0) {
   }
 }
 
-/** Shallowest index.html (any case); otherwise the most likely page among the HTML files. */
-function findEntryHtml(dir: string): string | undefined {
+/**
+ * The entry page: the shallowest index.html (any case). Without one: the page the mailed view link
+ * names (`viewUrl`), then a home-like name (home.html, main.html...), then the most likely page.
+ */
+export function findEntryHtml(dir: string, viewUrl?: string): string | undefined {
   const pages = listFiles(dir).filter((f) => /\.html?$/i.test(f));
   const depth = (f: string) => path.relative(dir, f).split(path.sep).length;
   const isIndex = (f: string) => path.basename(f).toLowerCase() === 'index.html';
   const linksCss = (f: string) => /<link[^>]+stylesheet/i.test(fs.readFileSync(f, 'utf8'));
-  return pages.sort(
-    (a, b) =>
-      Number(isIndex(b)) - Number(isIndex(a)) ||
-      depth(a) - depth(b) ||
-      Number(linksCss(b)) - Number(linksCss(a)) ||
-      a.localeCompare(b),
-  )[0];
+  const byDepth = (list: string[]) => [...list].sort((a, b) => depth(a) - depth(b) || Number(linksCss(b)) - Number(linksCss(a)) || a.localeCompare(b));
+  const index = byDepth(pages.filter(isIndex))[0];
+  if (index) return index;
+  const viewed = viewUrl ? pageOfUrl(dir, pages, viewUrl) : undefined;
+  if (viewed) return viewed;
+  const home = byDepth(pages.filter((f) => /^(home|homepage|main|default|start|ראשי|בית|דף[\s_-]?הבית)\.html?$/i.test(path.basename(f))))[0];
+  return home ?? byDepth(pages)[0];
+}
+
+/** The page whose path ends like the URL's (case-insensitive; the more trailing folders match, the better). */
+function pageOfUrl(dir: string, pages: string[], url: string): string | undefined {
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(new URL(url).pathname);
+  } catch {
+    return undefined;
+  }
+  const wanted = pathname.toLowerCase().split('/').filter(Boolean);
+  if (!wanted.length || !/\.html?$/.test(wanted[wanted.length - 1])) return undefined; // a folder link means index.html
+  const score = (f: string) => {
+    const parts = toPosix(path.relative(dir, f)).toLowerCase().split('/');
+    let n = 0;
+    while (n < parts.length && n < wanted.length && parts[parts.length - 1 - n] === wanted[wanted.length - 1 - n]) n++;
+    return n;
+  };
+  const best = [...pages].sort((a, b) => score(b) - score(a))[0];
+  return best && score(best) > 0 ? best : undefined;
 }

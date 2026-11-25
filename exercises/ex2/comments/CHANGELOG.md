@@ -47,3 +47,31 @@ New this year (proposals, to confirm in calibration):
 | cgroup69 | Images in Bootstrap's `d-flex` box with no `row`/`col-2` were reported as unequal columns | Equal column widths are only required when the images are in columns; this case is POPULAR_NO_GRID, like last year's 14. |
 
 Each fix has a self-test.
+
+### Calibrated against the hand grading of the 20 ex2 submissions (2026-11-17)
+
+All 20 submissions were graded by hand (source read, page rendered at 375/400/650/850/1100/1366/1920px), independently of the script: `submissions/ex2/.manual.json`, report in `results/ex2/calibration.md`. Before: 12/20 agreed; after: 20/20.
+v1 was edited in place (no ex2 grades had been published); the new comments are appended, so the earlier numbers are unchanged.
+
+New comments:
+
+| No. | Key | Points | Why |
+|---|---|---|---|
+| 76 | `CARD_ORDER` | 0 | The versions area before the useful links (where the table was in ex1); like ex1's `BOX_ORDER`, a note. |
+| 77 | `VERSIONS_FEW_ROWS` | 1 | Rows and cells right but a version row missing; was `VERSIONS_SHAPE` (2), which is about the grid. Same points as ex1's `TABLE_SHAPE`. |
+| 78 | `HEADER_NO_ROW` | 1 | `col-12 page-header` straight in the wrapper, without the first `row` (step 1.2 of the exercise). |
+| 106 | `PREVIOUS_EXERCISE` (shared table) | 100 | The group's previous exercise handed in again (same HTML/CSS files): not handed in, grade 0, nothing else graded. |
+
+Check fixes:
+
+| Group | Case | Fix |
+|---|---|---|
+| cgroup51, cgroup61 | The mail linked the tar1 folder; the zip was byte-identical to their ex1 zip and was graded as "no Bootstrap" (62) | `prepare` compares each group's HTML/CSS contents with its submission of the previous exercise in `exercises/schedule.md` (`siteFingerprint`); the same files → `PREVIOUS_EXERCISE` only. |
+| cgroup53, cgroup55, cgroup62 | Versions area before the links | `CARD_ORDER` |
+| cgroup55 | The same Python logo twice (five languages) | `POPULAR_FEW_IMGS` counts different image files. |
+| cgroup62 | `.popular-languages { padding: 20px 0 }`: the inner row sticks out 12px, the page scrolls sideways at every width; the row holds the images, so it was taken for an image overflow and skipped | Only the image itself sticking out counts as an image overflow. |
+| cgroup62 | One version row in a card → `VERSIONS_SHAPE` (2) | `VERSIONS_FEW_ROWS` (1) when every row has two cells side by side. |
+| cgroup64 | `.page-header img { max-width: 400px }` overrides `img-fluid`: fits at 400px, sticks out on a smaller phone | The phone width (xs) is 375px (iPhone SE) instead of 400px. Only cgroup64 changed at 375px, and cgroup69/74's d-flex logos wrap to 5+1 there (`POPULAR_NOT_ONE_ROW`, which the hand grading at 400px had missed). |
+| cgroup69, cgroup74 | Header without a row | `HEADER_NO_ROW` (not checked when the page has no Bootstrap grid at all: `NO_BOOTSTRAP`). |
+
+Each fix has a self-test.

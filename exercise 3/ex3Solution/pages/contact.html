@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>שבילים – צור קשר</title>
+    <link rel="stylesheet" href="../css/style.css">
+</head>
+
+<body>
+    <!-- Site header: the logo and the main menu (the same on every page) -->
+    <header class="site-header">
+        <p class="logo">שבילים</p>
+        <nav class="main-nav" aria-label="תפריט ראשי">
+            <ul>
+                <li><a href="../index.html">הבית</a></li>
+                <li><a href="gallery.html">גלריה</a></li>
+                <li><a href="trails.html">המסלולים שלנו</a></li>
+                <li><a href="recommendations.html">המלצות</a></li>
+                <li><a href="contact.html" aria-current="page">צור קשר</a></li>
+            </ul>
+        </nav>
+    </header>
+
+    <main>
+        <section class="page-intro">
+            <h1>צור קשר</h1>
+            <p>רוצים להצטרף לטיול, לשאול על מסלול או להמליץ לנו על שביל חדש? כתבו לנו.</p>
+        </section>
+
+        <div class="contact-layout">
+            <!-- Contact form -->
+            <form class="contact-form" action="#" method="post">
+                <label for="full-name">שם מלא</label>
+                <input type="text" id="full-name" name="fullName" required>
+
+                <label for="email">אימייל</label>
+                <input type="email" id="email" name="email" required>
+
+                <label for="member">למי לפנות?</label>
+                <select id="member" name="member">
+                    <option value="noa">נועה לוי</option>
+                    <option value="itay">איתי כהן</option>
+                </select>
+
+                <label for="message">ההודעה שלכם</label>
+                <textarea id="message" name="message" rows="5" required></textarea>
+
+                <button class="btn" type="submit">שליחה</button>
+            </form>
+
+            <!-- Contact details of each team member -->
+            <section>
+                <h2>פרטי קשר</h2>
+                <ul class="contact-list">
+                    <li class="card">
+                        <h3>נועה לוי</h3>
+                        <p><a href="mailto:noa.levi@example.com">noa.levi@example.com</a></p>
+                        <p><a href="https://www.instagram.com/">אינסטגרם</a></p>
+                    </li>
+                    <li class="card">
+                        <h3>איתי כהן</h3>
+                        <p><a href="mailto:itay.cohen@example.com">itay.cohen@example.com</a></p>
+                        <p><a href="https://www.linkedin.com/">לינקדאין</a></p>
+                    </li>
+                </ul>
+            </section>
+        </div>
+    </main>
+
+    <!-- Site footer -->
+    <footer class="site-footer">
+        <p>© 2026 נועה לוי ואיתי כהן – שבילים</p>
+    </footer>
+</body>
+
+</html>

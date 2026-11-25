@@ -6,17 +6,33 @@ import type { FailedRequest, Site } from './fixtures';
 import { firstLine, type Grader } from './grader';
 import { linkProblems, SERVER_HOST } from './mail-parse';
 import { PROTOCOL_C as P } from './protocol-comments';
+import type { Submission } from './types';
+
+/**
+ * The group handed in its previous exercise's files again (found by `prepare`): graded as not
+ * handed in, with nothing else checked. The detail says where the mail's links point.
+ */
+export function flagPreviousExercise(g: Grader, submission: Pick<Submission, 'previousExercise' | 'mail'>) {
+  const before = submission.previousExercise!;
+  const folder = [submission.mail?.viewUrl, submission.mail?.zipUrl]
+    .map((url) => url?.match(/\/(tar\d+[a-z]?)\//i)?.[1])
+    .find((tar) => tar && Number.parseInt(tar.slice(3), 10) !== submission.mail?.exercise);
+  const detail = `קובצי ה-HTML וה-CSS זהים להגשה של הקבוצה בתרגיל ${before.replace(/^ex/i, '')}${folder ? `; הלינקים במייל לתיקייה ${folder}` : ''}`;
+  g.flag(P.PREVIOUS_EXERCISE, detail);
+}
 
 /**
  * Submission-procedure checks (נוהל הגשת תרגילי בית), run for every exercise by `defineGradeSpec`:
  * only site files in the submission, the two links, and the view link opened on the real server
  * (the mail subject is not graded). Mail data comes from `npm run fetch` (Submission.mail).
  */
-export async function checkProtocol(site: Site, g: Grader) {
+export async function checkProtocol(site: Site, g: Grader, options: { allowedFiles?: RegExp } = {}) {
   const { submission } = site;
   await g.section('נוהל הגשה', async () => {
     await g.check('רק קבצי האתר בהגשה', async () => {
-      const extra = site.files.filter((f) => !SITE_FILE.test(f));
+      // `allowedFiles`: files the exercise asks for besides the site (ex3's README.docx).
+      // A file a page links to (e.g. a CV PDF) is part of the site.
+      const extra = site.files.filter((f) => !SITE_FILE.test(f) && !options.allowedFiles?.test(f) && !site.linked?.has(f));
       if (extra.length) g.flag(P.UNRELATED_FILES, summarize(extra));
     });
 

@@ -21,6 +21,15 @@ export const PROTOCOL_DEFS = {
     points: 3,
   },
   UNRELATED_FILES: { text: 'נוהל הגשה: בהגשה נכללו קבצים שאינם קשורים לתרגיל – יש להגיש רק את קבצי הפרויקט', points: 3 },
+  PREVIOUS_EXERCISE: {
+    text: 'הוגש התרגיל הקודם במקום התרגיל הנוכחי (הקבצים זהים להגשה הקודמת של הקבוצה) – התרגיל נחשב כלא הוגש',
+    points: 100,
+  },
+  // Exercises with an AI honeypot in their instructions (grader/honeypot.ts, exercises/<ex>/honeypot.ts).
+  AI_HONEYPOT: {
+    text: 'בקוד נמצאו סימני אימות שהוסתרו בהנחיות התרגיל כמלכודת לכלי AI – העבודה נוצרה על ידי מחולל קוד ולכן נפסלת (ציון 0)',
+    points: 100,
+  },
 } satisfies Record<string, CommentDef>;
 
 export const PROTOCOL_C = defineComments(PROTOCOL_DEFS, 101);

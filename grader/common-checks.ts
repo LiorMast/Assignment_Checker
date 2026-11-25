@@ -141,7 +141,7 @@ export async function checkStylesheet(
 }
 
 /** Prefers the file the broken <link> pointed at, then style.css. */
-function pickCssFile(files: string[], hrefs: string[]): string {
+export function pickCssFile(files: string[], hrefs: string[]): string {
   const name = (p: string) => p.split(/[\\/]/).pop()!.toLowerCase();
   const wanted = new Set(hrefs.map(name));
   return files.find((f) => wanted.has(name(f))) ?? files.find((f) => name(f) === 'style.css') ?? files[0];
@@ -181,14 +181,7 @@ export async function checkImages(
     else if (broken.length > 1) g.flag(C.IMG_BROKEN_MANY, `${broken.length} תמונות: ${summarize(broken.map(why))}`);
   });
   await g.check('התמונות אינן מעוותות', async () => {
-    const stretched = working.filter(
-      (i) =>
-        i.width > 8 &&
-        i.height > 8 &&
-        i.naturalHeight > 0 &&
-        !['contain', 'cover', 'scale-down'].includes(i.fit) &&
-        Math.abs(i.width / i.height / (i.naturalWidth / i.naturalHeight) - 1) > 0.08,
-    );
+    const stretched = working.filter(isStretched);
     if (stretched.length) g.flag(C.IMG_STRETCHED, summarize(stretched.map((i) => i.src)));
   });
   await g.check('התמונות בתיקייה images', async () => {
@@ -208,6 +201,26 @@ export async function checkImages(
     const mismatches = site.caseMismatches.map((m) => `כתוב "${relative(m.requested)}" אך שם הקובץ "${relative(m.actual)}"`);
     if (mismatches.length) g.flag(C.PATH_CASE, summarize(mismatches, 3));
   });
+}
+
+/** Rendered size and natural size of an image, and its object-fit. */
+export interface ImageSize {
+  width: number;
+  height: number;
+  naturalWidth: number;
+  naturalHeight: number;
+  fit: string;
+}
+
+/** The image is shown with a different aspect ratio than its file (more than 8% off), and object-fit doesn't keep it. */
+export function isStretched(i: ImageSize): boolean {
+  return (
+    i.width > 8 &&
+    i.height > 8 &&
+    i.naturalHeight > 0 &&
+    !['contain', 'cover', 'scale-down'].includes(i.fit) &&
+    Math.abs(i.width / i.height / (i.naturalWidth / i.naturalHeight) - 1) > 0.08
+  );
 }
 
 /** Gray background on the region (or its heading) and white text in its heading. */

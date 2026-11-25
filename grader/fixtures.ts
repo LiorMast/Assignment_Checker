@@ -24,6 +24,8 @@ export interface Site {
   failedRequests: FailedRequest[];
   /** Requests that only worked because the server ignored upper/lower case. */
   caseMismatches: { requested: string; actual: string }[];
+  /** Files the pages link to (set by multi-page rubrics, e.g. a CV PDF): site content, not unrelated files. */
+  linked?: Set<string>;
   /** Adds a stylesheet from the submission (used when the student's <link> is broken). */
   injectCss(file: string): Promise<void>;
   close(): Promise<void>;
@@ -88,8 +90,8 @@ export async function openSite(page: Page, submission: Submission, info: TestInf
   };
 }
 
-/** Waits until images (including lazy ones) and fonts are done. */
-async function settle(page: Page) {
+/** Waits until images (including lazy ones) and fonts are done, and finishes entry animations. */
+export async function settle(page: Page) {
   await page.evaluate(() =>
     document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]').forEach((img) => (img.loading = 'eager')),
   );

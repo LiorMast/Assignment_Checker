@@ -18,10 +18,16 @@ export interface Submission {
   group?: string;
   /** Student IDs of the group, taken from the submission mail. */
   students?: string[];
+  /** The students' names from the roster (groups.xlsx), in the order of `students`; for checks that look for the team in the site. */
+  studentNames?: string[];
+  /** Their emails from the roster (lower case): the local parts help find names written in another language. */
+  studentEmails?: string[];
   /** The group's submission mail (from npm run fetch), graded by the procedure checks. */
   mail?: SubmissionMail;
   /** Doubts found while preparing (e.g. the zip names hold another group's IDs); manual-review reasons. */
   notes?: string[];
+  /** The group handed in its submission of this exercise (e.g. ex1) again: the same HTML/CSS files. Graded as not handed in. */
+  previousExercise?: string;
 }
 
 export interface SubmissionMail {

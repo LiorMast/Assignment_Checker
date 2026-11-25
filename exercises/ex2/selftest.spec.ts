@@ -1,3 +1,4 @@
+import AdmZip from 'adm-zip';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +8,8 @@ import { expect, openSite, test } from '../../grader/fixtures';
 import { Grader } from '../../grader/grader';
 import { gradeOf } from '../../grader/output';
 import { ROOT } from '../../grader/paths';
-import { checkProtocol } from '../../grader/protocol';
+import { previousExercise, siteFingerprint } from '../../grader/prepare';
+import { checkProtocol, flagPreviousExercise } from '../../grader/protocol';
 import type { PROTOCOL_C } from '../../grader/protocol-comments';
 import type { StudentResult } from '../../grader/types';
 import { gradeEx2 } from './checks';
@@ -240,6 +242,50 @@ const cases: Case[] = [
     review: true,
   },
 
+  // Calibration against the hand grading of the 20 submissions (2026-11-17).
+  {
+    // cgroup53, cgroup55, cgroup62: the versions area before the useful links (where ex1's table was).
+    name: 'versions area before the useful links',
+    html: [[new RegExp(`(<h5>[\\s\\S]*?<\\/ul>)(\\s*<!--[^>]*-->\\s*)(${VERSIONS_BLOCK.source})`), '$3$2$1']],
+    expected: ['CARD_ORDER'],
+    grade: 100,
+  },
+  {
+    // cgroup62: one version row in a card; the rows and cells themselves are right.
+    name: 'a versions area with a single version row',
+    html: [[/\s*<div class="row g-0">\s*<div class="col-6 border p-2">CSS3<\/div>[\s\S]*?<\/div>\s*<\/div>/, '']],
+    expected: ['VERSIONS_FEW_ROWS'],
+    grade: 99,
+  },
+  {
+    // cgroup62: padding: 20px 0 on the popular column, so its inner row's negative margins stick out of the page.
+    name: 'popular column without horizontal padding',
+    css: [['text-align: center;\n    padding: 20px;\n}\n\n.language-images', 'text-align: center;\n    padding: 20px 0;\n}\n\n.language-images']],
+    expected: ['HORIZONTAL_SCROLL'],
+    grade: 99,
+  },
+  {
+    // cgroup64: a max-width in px overrides img-fluid; the image fits at 400px but not on a 375px phone.
+    name: 'header image max-width in px overriding img-fluid',
+    // 380px: inside the header (with its 20px padding) at 400px, 25px out of it at 375px.
+    css: [['.page-header img {\n    max-height: 85px;\n}', '.page-header img {\n    width: 380px;\n    max-width: 380px;\n}']],
+    expected: ['HEADER_IMG_OVERFLOW'],
+  },
+  {
+    // cgroup69: col-12 page-header straight in the wrapper, without the first row.
+    name: 'header without a row',
+    html: [[/<div class="row">\s*(<div class="col-12 page-header">[\s\S]*?<\/div>)\s*<\/div>/, '$1']],
+    expected: ['HEADER_NO_ROW'],
+    grade: 99,
+  },
+  {
+    // cgroup55: the same logo twice, so only five languages.
+    name: 'the same popular image twice',
+    html: [['images/react.png', 'images/Python-logo-notext.svg.png']],
+    expected: ['POPULAR_FEW_IMGS'],
+    grade: 99,
+  },
+
   // Exercise 1 handed in again: no Bootstrap at all.
   {
     // Every symptom of a page that isn't responsive is reported; the grader is asked to look at it.
@@ -290,6 +336,36 @@ for (const c of cases) {
     if (c.grade !== undefined) expect(gradeOf(result)).toBe(c.grade);
   });
 }
+
+// cgroup51, cgroup61: the mail linked the group's tar1 folder, so the "ex2" zip was their ex1 zip.
+test("a group's previous exercise handed in again", async ({}, info) => {
+  expect(previousExercise('ex2')).toBe('ex1');
+  expect(previousExercise('ex5b')).toBe('ex5a');
+  expect(previousExercise('ex1')).toBeUndefined();
+
+  // The same files count as the same submission, also when zipped again under another folder name.
+  const zip = info.outputPath('again.zip');
+  const archive = new AdmZip();
+  archive.addLocalFolder(EX1_SOLUTION, '211914809_315251967');
+  archive.writeZip(zip);
+  expect(siteFingerprint(zip)).toBe(siteFingerprint(EX1_SOLUTION));
+  expect(siteFingerprint(zip)).not.toBe(siteFingerprint(SOLUTION));
+  expect(siteFingerprint(info.outputPath('missing'))).toBe('');
+
+  // Graded as not handed in: one comment, grade 0, nothing else checked.
+  const g = new Grader(info, { softAssert: false });
+  const submission = {
+    id: 'cgroup51',
+    source: 'cgroup51.zip',
+    previousExercise: 'ex1',
+    mail: { viewUrl: 'https://proj.ruppin.ac.il/cgroup51/test1/tar1/x/index.html', exercise: 2 },
+  };
+  flagPreviousExercise(g, submission);
+  const result = g.result(submission);
+  expect(result.flags.map((f) => f.key)).toEqual(['PREVIOUS_EXERCISE']);
+  expect(result.flags[0].detail).toContain('tar1');
+  expect(gradeOf(result)).toBe(0);
+});
 
 test('Bootstrap class names come from the installed Bootstrap', () => {
   const classes = bootstrapClasses();

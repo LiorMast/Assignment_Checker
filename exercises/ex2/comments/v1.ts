@@ -184,6 +184,20 @@ export const DEFS = {
   IMG_BROKEN_ONE: { text: 'אחת התמונות לא מוצגת (נתיב שגוי או קובץ חסר)', points: 1 },
   IMG_BROKEN_MANY: { text: 'מספר תמונות לא מוצגות (נתיבים שגויים או קבצים חסרים)', points: 2 },
   IMG_STRETCHED: { text: 'התמונות מעוותות – יש להגדיר רק רוחב או רק גובה כדי לשמור על היחס', points: 1 },
+
+  // Added in calibration against the hand grading (2026-11-17); appended so the numbers above stay the same.
+  CARD_ORDER: {
+    text: 'סדר הרכיבים בכרטיס שונה מהנדרש – אזור הגרסאות צריך להופיע אחרי רשימת הלינקים (כותרת, פסקה, לינקים שימושיים, רשימה, אזור הגרסאות)',
+    points: 0,
+  },
+  VERSIONS_FEW_ROWS: {
+    text: 'באזור הגרסאות חסרה שורה – נדרשות שלוש שורות: שורת כותרות ושתי שורות של גרסאות',
+    points: 1,
+  },
+  HEADER_NO_ROW: {
+    text: 'אזור הכותרת אינו בתוך שורה (row) – נדרש div עם המחלקה row ובתוכו div עם המחלקות col-12 page-header',
+    points: 1,
+  },
 } satisfies Record<string, CommentDef>;
 
 export const C = defineComments(DEFS);

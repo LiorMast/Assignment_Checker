@@ -1,0 +1,298 @@
+/* ==========================================================
+   שבילים – the hiking site of Noa Levi and Itay Cohen
+   One stylesheet for all the pages.
+   ========================================================== */
+
+/* ---------- Colors and sizes used across the site ---------- */
+:root {
+    --color-dark: #1e4d3a;
+    --color-primary: #2e7d5b;
+    --color-accent: #b5482a;
+    --color-background: #f7f5f0;
+    --color-surface: #ffffff;
+    --color-text: #2d3436;
+    --radius: 12px;
+    --shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+/* ---------- Base ---------- */
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+    font-size: 17px;
+    line-height: 1.6;
+    color: var(--color-text);
+    background-color: var(--color-background);
+}
+
+img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+}
+
+h1,
+h2,
+h3 {
+    line-height: 1.25;
+    color: var(--color-dark);
+}
+
+a {
+    color: var(--color-primary);
+}
+
+/* ---------- Header and navigation (flexbox) ---------- */
+.site-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 32px;
+    background-color: var(--color-dark);
+}
+
+.logo {
+    margin: 0;
+    font-size: 1.6rem;
+    color: var(--color-surface);
+}
+
+.main-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.main-nav a {
+    display: block;
+    padding: 8px 14px;
+    border-radius: var(--radius);
+    color: var(--color-surface);
+    text-decoration: none;
+    transition: background-color 0.25s, color 0.25s;
+}
+
+.main-nav a:hover,
+.main-nav a[aria-current="page"] {
+    background-color: var(--color-surface);
+    color: var(--color-dark);
+}
+
+/* ---------- Page content ---------- */
+main {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 24px;
+}
+
+.page-intro {
+    margin-bottom: 24px;
+}
+
+/* Home page: the hero fades in (CSS animation) */
+.hero {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px;
+    align-items: center;
+    animation: fade-in 0.8s ease-out;
+}
+
+.hero-image {
+    width: 100%;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+@keyframes fade-in {
+    from {
+        opacity: 0;
+        transform: translateY(16px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Buttons and button-like links */
+.btn {
+    display: inline-block;
+    padding: 10px 22px;
+    border: none;
+    border-radius: var(--radius);
+    background-color: var(--color-accent);
+    color: var(--color-surface);
+    font: inherit;
+    text-decoration: none;
+    cursor: pointer;
+    transition: transform 0.2s, background-color 0.2s;
+}
+
+.btn:hover {
+    background-color: var(--color-dark);
+    transform: translateY(-2px);
+}
+
+/* ---------- Cards: team members, trails, recommendations (grid) ---------- */
+.card-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px;
+    padding: 0;
+    list-style: none;
+}
+
+.team-grid {
+    grid-template-columns: repeat(2, 1fr);
+}
+
+.card {
+    padding: 20px;
+    border-radius: var(--radius);
+    background-color: var(--color-surface);
+    box-shadow: var(--shadow);
+}
+
+.card h3 {
+    margin-top: 12px;
+}
+
+.member-photo {
+    width: 140px;
+    height: 140px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.trail-photo {
+    width: 100%;
+    aspect-ratio: 8 / 5;
+    border-radius: var(--radius);
+    object-fit: cover;
+}
+
+.quote {
+    margin: 0;
+    font-style: italic;
+}
+
+.quote-author {
+    margin-top: 12px;
+    font-weight: bold;
+    color: var(--color-primary);
+}
+
+/* ---------- Gallery (grid of figures with captions) ---------- */
+.gallery {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+}
+
+.gallery-item {
+    margin: 0;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background-color: var(--color-surface);
+    box-shadow: var(--shadow);
+}
+
+.gallery-item img {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+}
+
+.gallery-item figcaption {
+    padding: 10px 14px;
+}
+
+/* ---------- Contact page ---------- */
+.contact-layout {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 32px;
+}
+
+.contact-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.contact-form input,
+.contact-form select,
+.contact-form textarea {
+    padding: 10px;
+    border: 1px solid var(--color-primary);
+    border-radius: 8px;
+    font: inherit;
+}
+
+.contact-form .btn {
+    align-self: flex-start;
+    margin-top: 12px;
+}
+
+.contact-list {
+    padding: 0;
+    list-style: none;
+}
+
+/* ---------- Footer ---------- */
+.site-footer {
+    padding: 16px;
+    background-color: var(--color-dark);
+    color: var(--color-surface);
+    text-align: center;
+}
+
+/* ==========================================================
+   Responsive design
+   ========================================================== */
+
+/* Tablets (480px–960px): two columns */
+@media (max-width: 960px) {
+    .card-grid,
+    .gallery {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .hero,
+    .contact-layout {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Phones (up to 480px): one column, a smaller header */
+@media (max-width: 480px) {
+    .site-header {
+        position: static;
+        justify-content: center;
+        padding: 12px;
+    }
+
+    .card-grid,
+    .team-grid,
+    .gallery {
+        grid-template-columns: 1fr;
+    }
+
+    main {
+        padding: 16px;
+    }
+}
