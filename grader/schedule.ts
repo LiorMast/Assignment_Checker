@@ -66,3 +66,10 @@ export function resolveExercise(
   if (number === undefined) return { conflict: false };
   return { key: exerciseKeyFor(schedule, number, date), number, conflict: hint !== undefined && hint !== number };
 }
+
+/** The schedule's exercise keys, oldest publish date first. */
+export function exerciseOrder(file = SCHEDULE_FILE): string[] {
+  return loadSchedule(file)
+    .sort((a, b) => a.publish.getTime() - b.publish.getTime())
+    .map((e) => e.key);
+}
