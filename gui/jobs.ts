@@ -161,6 +161,10 @@ export class JobRunner {
   start(kind: JobKind, exercise: string | undefined, options: JobOptions = {}): JobSummary {
     const running = this.running();
     if (running) throw new HttpError(409, `כבר רצה פעולה: ${running.summary.label}. אפשר להפעיל פעולה חדשה כשתסתיים.`);
+    // An exercise name becomes a path (lock, log folder): only a plain key is allowed, for every kind.
+    if (exercise !== undefined && !/^ex\d+[a-z]?$/.test(exercise)) throw bad('שם תרגיל לא תקין');
+    // The self-tests belong to no exercise (their log goes to results/logs).
+    if (kind === 'selftest') exercise = undefined;
     // The options are checked first: a bad request is a 400 whether or not the exercise is busy.
     const { file, args } = this.resolve(kind, exercise, options);
     if (exercise) {

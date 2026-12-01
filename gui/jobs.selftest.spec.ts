@@ -173,6 +173,22 @@ test.describe('job runner', () => {
     expect(failing.get(b.id)).toMatchObject({ status: 'failed', exitCode: 3 });
   });
 
+  test('start rejects a malformed exercise for every kind', async ({}, testInfo) => {
+    const logs = testInfo.outputPath('logs');
+    const runner = new JobRunner(new EventHub(), ticker, { logsDir: () => logs });
+    try {
+      for (const kind of ['fetch', 'grade', 'report', 'calibrate', 'selftest'] as const) {
+        for (const exercise of ['../../x', 'ex1/..', 'EX1', '']) {
+          expect(() => runner.start(kind, exercise, {}), `${kind} ${exercise}`).toThrow(HttpError);
+        }
+      }
+      expect(runner.list()).toHaveLength(0);
+      expect(fs.existsSync(logs)).toBe(false);
+    } finally {
+      await runner.close();
+    }
+  });
+
   test('only one job at a time', async ({}, testInfo) => {
     const runner = new JobRunner(new EventHub(), ticker, { logsDir: () => testInfo.outputPath('logs') });
     try {
@@ -210,6 +226,16 @@ test.describe('jobs API', () => {
         body: JSON.stringify({ kind: 'grade', exercise: 'ex1', options: { workers: 99 } }),
       });
       expect(bad.status).toBe(400);
+      // A path as the exercise is refused for the self-test too, and nothing is created.
+      const escape = await fetch(`${server.url}/api/jobs`, {
+        method: 'POST',
+        headers: { 'X-Grader': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'selftest', exercise: '../../x' }),
+      });
+      expect(escape.status).toBe(400);
+      expect(fs.existsSync(path.join(root, '..', 'x'))).toBe(false);
+      expect(fs.existsSync(path.join(root, 'results', '..', '..', 'x'))).toBe(false);
+      expect(fs.readdirSync(path.join(root, 'results')).sort()).toEqual(['ex1']);
     } finally {
       await server.stop();
       holder.kill();
