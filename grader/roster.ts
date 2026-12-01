@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findGroup } from './mail-parse';
-import { ROOT } from './paths';
+import { manualDir, ROOT } from './paths';
 
 /**
  * The course roster, groups.xlsx (edited every semester; student data, git-ignored): one row per
@@ -27,6 +27,54 @@ export interface Roster {
   byId: Map<string, string>;
   /** Email (lower case) → group. */
   byEmail: Map<string, string>;
+  /**
+   * Students graded apart from their roster group in one exercise (`applyGroupMembers`): student ID →
+   * the roster group. Such a student is a group of their own in `groups`, keyed by the student ID.
+   */
+  splitFrom?: Map<string, string>;
+}
+
+/** manual-submissions/<exercise>/group-members.json: { "cgroupNN": ["student ID", ...] }. */
+export const groupMembersFile = (exercise: string) => path.join(manualDir(exercise), 'group-members.json');
+
+/**
+ * The roster as it stands for one exercise: groups.xlsx with manual-submissions/<exercise>/group-members.json
+ * applied (a group whose students were allowed to submit apart for this exercise only).
+ */
+export async function loadExerciseRoster(exercise: string, warn: (message: string) => void = console.warn): Promise<Roster | undefined> {
+  const roster = await loadRoster();
+  const file = groupMembersFile(exercise);
+  if (!roster || !fs.existsSync(file)) return roster;
+  const members = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, string[]>;
+  return applyGroupMembers(roster, members, (m) => warn(`${path.relative(ROOT, file)}: ${m}`));
+}
+
+/**
+ * For each group in `members`, keeps only the listed students (IDs) in the group. Every roster
+ * student left out becomes a group of their own, keyed by their student ID: their submission is the
+ * one named by that ID (a mail from them, or manual-submissions/<exercise>/<ID>/*.zip), and their
+ * row in students.xlsx gets its grade (none submitted: 0). Pure; the roster passed in is not changed.
+ */
+export function applyGroupMembers(roster: Roster, members: Record<string, string[]>, warn: (message: string) => void = () => {}): Roster {
+  const result: Roster = { groups: new Map(roster.groups), byId: new Map(roster.byId), byEmail: new Map(roster.byEmail), splitFrom: new Map(roster.splitFrom) };
+  for (const [key, ids] of Object.entries(members)) {
+    const group = findGroup(key);
+    const students = group && roster.groups.get(group);
+    if (!students) {
+      warn(`"${key}" is not a group in the roster, ignored`);
+      continue;
+    }
+    const keep = new Set(ids.map((id) => String(id).replace(/\D/g, '')));
+    for (const id of keep) if (!students.some((s) => s.id === id)) warn(`${id} is not a student of ${group}, ignored`);
+    result.groups.set(group, students.filter((s) => keep.has(s.id)));
+    for (const s of students.filter((s) => !keep.has(s.id) && s.id)) {
+      result.groups.set(s.id, [s]);
+      result.byId.set(s.id, s.id);
+      if (s.email) result.byEmail.set(s.email, s.id);
+      result.splitFrom!.set(s.id, group);
+    }
+  }
+  return result;
 }
 
 /** Reads the roster; undefined when the file doesn't exist. */

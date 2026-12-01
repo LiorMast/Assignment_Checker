@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { classifyLinks, extractLinks, findGroup, findStudentIds } from './mail-parse';
-import { loadRoster, type Roster } from './roster';
+import { loadExerciseRoster, type Roster } from './roster';
 import { exerciseNumber, loadSchedule, type ScheduleEntry } from './schedule';
 import { ROOT, groupsFile, manifestPath, manualDir, submissionsDir, workDir } from './paths';
 import type { GroupRecord, Submission } from './types';
@@ -35,7 +35,7 @@ export async function prepare(exercise: string): Promise<PrepareReport> {
   const submissions: Submission[] = [];
   const used = new Set<string>();
   const groups = loadGroups(exercise);
-  const roster = await loadRoster();
+  const roster = await loadExerciseRoster(exercise, (m) => warnings.push(m));
   const add = (id: string, name: string, from: string, manual = false) => {
     const rootDir = path.join(work, id);
     const submission: Submission = { id, source: name, ...(manual ? { manual } : {}) };
@@ -44,9 +44,10 @@ export async function prepare(exercise: string): Promise<PrepareReport> {
     const students = rosterStudents?.map((s) => s.id) ?? groups[id]?.students ?? [];
     const studentNames = rosterStudents?.map((s) => s.name).filter(Boolean) ?? [];
     const studentEmails = rosterStudents?.map((s) => s.email).filter(Boolean) ?? [];
-    if (findGroup(id) === id) {
-      Object.assign(submission, { group: id, students, ...(studentNames.length ? { studentNames } : {}), ...(studentEmails.length ? { studentEmails } : {}) });
-    }
+    const members = { students, ...(studentNames.length ? { studentNames } : {}), ...(studentEmails.length ? { studentEmails } : {}) };
+    if (findGroup(id) === id) Object.assign(submission, { group: id, ...members });
+    // A student graded apart from the roster group in this exercise (group-members.json): their own submission.
+    else if (roster?.splitFrom?.has(id)) Object.assign(submission, members);
     const record = groups[id];
     const links = manual ? readLinksFile(path.dirname(from)) : undefined;
     if (record) {
@@ -101,7 +102,13 @@ export async function prepare(exercise: string): Promise<PrepareReport> {
 }
 
 /**
- * Hand-added submissions: manual-submissions/<exercise>/cgroupNN/ holding one zip.
+ * The submission a manual-submissions/<exercise>/ folder is for: cgroupNN, or an 8-9 digit student ID
+ * (a student graded apart from their group, `manual-submissions/<ex>/group-members.json`).
+ */
+export const manualFolderId = (name: string) => findGroup(name) ?? (/^\d{8,9}$/.test(name) ? name : undefined);
+
+/**
+ * Hand-added submissions: manual-submissions/<exercise>/cgroupNN/ (or <student ID>/) holding one zip.
  * Returns group → zip path (the newest zip when a folder holds several).
  */
 export function manualSubmissions(exercise: string, warnings: string[]): Map<string, string> {
@@ -112,13 +119,14 @@ export function manualSubmissions(exercise: string, warnings: string[]): Map<str
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name.startsWith('.') || JUNK.has(entry.name.toLowerCase())) continue;
     if (entry.name === 'mail-groups.json') continue; // read by npm run fetch
+    if (entry.name === 'group-members.json') continue; // read with the roster (loadExerciseRoster)
     if (!entry.isDirectory()) {
       warnings.push(`${where}/${entry.name}: ignored (expected a cgroupNN folder holding one zip)`);
       continue;
     }
-    const group = findGroup(entry.name);
+    const group = manualFolderId(entry.name);
     if (!group) {
-      warnings.push(`${where}/${entry.name}: ignored (folder name is not cgroupNN)`);
+      warnings.push(`${where}/${entry.name}: ignored (folder name is not cgroupNN or a student ID)`);
       continue;
     }
     const folder = path.join(dir, entry.name);

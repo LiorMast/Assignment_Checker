@@ -42,3 +42,18 @@ and run `npm run fetch -- <ex>` again.
 
 A hand-added zip whose file or folder names hold another group's student IDs (from `groups.xlsx`)
 is graded, but marked for manual review – check it's in the right group's folder.
+
+## Students allowed to submit apart from their group (one exercise)
+
+When a group's students were allowed to submit separately for one exercise, list the students who
+keep the group's submission in `manual-submissions/<ex>/group-members.json`:
+
+```json
+{ "cgroup69": ["123456789"] }
+```
+
+For that exercise only, cgroup69's grade goes to the listed students. Every other student of the group
+in `groups.xlsx` is graded alone, under their student ID: `npm run fetch` gives them their own mail
+(found by the sender's address, or by their ID alone in the mail), even when its links go to the
+group's folder. Without a mail, put their zip (or a `links.txt`) in `manual-submissions/<ex>/<ID>/`.
+Until they submit, students.xlsx lists them as `cgroup69 (בנפרד)` with 0. `groups.xlsx` is not changed.

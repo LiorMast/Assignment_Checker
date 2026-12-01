@@ -8,6 +8,7 @@ import {
   exerciseHint,
   extractLinks,
   findCourseGroup,
+  findExercise,
   findGroup,
   findStudentIds,
   formatIsraelTime,
@@ -18,9 +19,9 @@ import {
   type GroupSource,
 } from './mail-parse';
 import { ROOT, groupsFile, manualDir, resultsDir, submissionsDir, unzippedDir } from './paths';
-import { extractSubmission, LINKS_FILE, manualSubmissions, readLinksFile } from './prepare';
+import { extractSubmission, LINKS_FILE, manualFolderId, manualSubmissions, readLinksFile } from './prepare';
 import { loadCourseGroups } from './groups';
-import { loadRoster, ROSTER_FILE, type Roster } from './roster';
+import { loadExerciseRoster, ROSTER_FILE, type Roster } from './roster';
 import { SCHEDULE_FILE, exerciseNumber, loadSchedule, resolveExercise, type ScheduleEntry } from './schedule';
 import { writeSubmissionsReport, type UnclassifiedMail } from './submissions-report';
 import type { GroupRecord } from './types';
@@ -65,6 +66,8 @@ interface Mail {
   zipUrl?: string;
   viewUrl?: string;
   externalUrls: string[];
+  /** Every link in the mail (the view/zip links are picked again once the exercise is known). */
+  links: string[];
   zipAttachment?: Buffer;
   /** Plain-text body, saved to submissions/<exercise>/.mail/<group>.txt. */
   body: string;
@@ -95,7 +98,7 @@ async function main(): Promise<number> {
 
   console.log(`${exercise}: mails from ${formatIsraelTime(since)}${deadline ? `, late from ${formatIsraelTime(deadline)}` : ', no deadline'}`);
   console.log(`Scanning ${user} for cgroup mails...`);
-  const roster = await loadRoster();
+  const roster = await loadExerciseRoster(exercise);
   if (roster) console.log(`Roster ${path.relative(ROOT, ROSTER_FILE)}: ${roster.groups.size} group(s), ${roster.byId.size} student(s)`);
   else console.warn(`  ! ${path.relative(ROOT, ROSTER_FILE)} not found: groups come from the mails only, students from the subjects`);
   const known = roster ? new Set(roster.groups.keys()) : loadCourseGroups();
@@ -104,11 +107,17 @@ async function main(): Promise<number> {
   for (const m of mails) {
     const resolved = resolveExercise(schedule, m.exerciseHint, m.date);
     Object.assign(m, { exercise: resolved.number, exerciseKey: resolved.key, exerciseConflict: resolved.conflict });
+    // Links into this exercise's own tarN folder win over others in the same mail (e.g. tar2 left from a copied mail).
+    if (resolved.number !== undefined) Object.assign(m, classifyLinks(m.links, resolved.number));
   }
   // Each mail's group: the group folder in its links first, then the roster, then the subject.
   const byHand = loadMailGroups(exercise);
   for (const m of mails) {
     const assigned = assignGroup({ ...m, ids: m.students }, roster, byHand, known);
+    // A student graded apart from their group in this exercise (group-members.json) uploads to the
+    // group's folder too: their own mail (by sender, or only their ID) is their own submission.
+    const solo = [roster?.byEmail.get(m.fromAddress), ...(m.students.length === 1 ? [m.students[0]] : [])].find((id) => !!id && roster?.splitFrom?.get(id) === assigned.group);
+    if (solo && assigned.by !== 'by-hand') Object.assign(assigned, { group: solo, by: 'sender' });
     Object.assign(m, { group: assigned.group ?? '', assignedBy: assigned.by, assignNotes: assigned.conflicts });
   }
   const forExercise = mails.filter((m) => {
@@ -218,7 +227,7 @@ async function downloadLinkedZips(exercise: string) {
   const dir = manualDir(exercise);
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
     const folder = path.join(dir, name);
-    if (!findGroup(name) || !fs.statSync(folder).isDirectory()) continue;
+    if (!manualFolderId(name) || !fs.statSync(folder).isDirectory()) continue;
     if (fs.readdirSync(folder).some((f) => f.toLowerCase().endsWith('.zip'))) continue;
     const links = readLinksFile(folder);
     if (!links) continue;
@@ -347,7 +356,8 @@ function toMail(uid: number, parsed: ParsedMail): Mail {
   const subject = (parsed.subject ?? '').trim();
   const text = parsed.text ?? '';
   const html = typeof parsed.html === 'string' ? parsed.html : '';
-  const links = classifyLinks(extractLinks(text, html));
+  const all = extractLinks(text, html);
+  const links = { ...classifyLinks(all), links: all };
   const subjectIds = findStudentIds(subject);
   // Body IDs only when the subject has none; links are removed first so numbers in URLs don't count.
   const bodyText = (text || html.replace(/<[^>]+>/g, ' ')).replace(/\S*(?:https?:\/\/|ruppin\.ac\.il)\S*/gi, ' ');
@@ -389,6 +399,11 @@ async function collect(mail: Mail, exercise: number, target: string, roster?: Ro
     violations: protocolViolations({ ...mail, exercise, hasZipAttachment: !!mail.zipAttachment }),
     earlier: [],
   };
+  // The mail also links to another exercise's folder: its text and its clickable links may disagree (cgroup55).
+  const otherTars = [...new Set(mail.links.filter(isServerUrl).map((l) => findExercise(new URL(l).pathname)).filter((n) => n !== undefined && n !== exercise))];
+  if (otherTars.length) {
+    record.violations.push(`במייל יש גם קישורים לתיקייה ${otherTars.map((n) => `tar${n}`).join(', ')} (ייתכן שהקישור הלחיץ שונה מהכתובת המוצגת) – נבחרו הקישורים של tar${exercise}`);
+  }
   if (mail.exerciseConflict) {
     record.violations.push(`מספר התרגיל בנושא/בלינק (tar${mail.exerciseHint}) אינו תואם למועד ההגשה – שויך לתרגיל ${exercise}`);
   }

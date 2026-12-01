@@ -176,6 +176,38 @@ const byPage = (items: { page: Measured | string; text: string }[], max = 4) =>
   );
 const pagesList = (pages: Measured[], max = 4) => summarize(pages.map((p) => relPath(p.path)), max);
 
+const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/g;
+
+/**
+ * Whether `text` mentions a team member, given the roster's (Hebrew) name and email: a word of the
+ * name, or, for names written in English, the email's letters (raphi.zerbib, idobu11; cgroup56) or an
+ * English word of 5+ letters that starts them ("Abrar" for abrarosh404; cgroup69). A Hebrew word also
+ * matches when spelled with other vowel letters (מחמד זאיד for מוחמד זייד; cgroup67). Email addresses in
+ * the text don't count: a site that shows only the members' emails doesn't introduce them (cgroup62).
+ */
+export function memberMatcher(text: string) {
+  const plain = text.toLowerCase().replace(EMAIL, ' ');
+  const compact = plain.replace(/[^\p{L}]/gu, '');
+  const words = [...new Set(plain.match(/[a-z]{5,}/g) ?? [])];
+  // 4+ letters left: shorter skeletons match ordinary words (שמיר and שמור are both שמר).
+  const skeletons = new Set((plain.match(/[א-ת]{4,}/g) ?? []).map(hebrewSkeleton).filter((s) => s.length >= 4));
+  return (name: string, email?: string) => {
+    const parts = name.split(/[\s-]+/).filter((w) => w.length >= 2);
+    if (parts.some((w) => plain.includes(w.toLowerCase()))) return true;
+    if (parts.some((w) => skeletons.has(hebrewSkeleton(w)))) return true;
+    const letters = (email?.split('@')[0].toLowerCase().split(/[^a-z]+/) ?? []).filter((w) => w.length >= 5);
+    return letters.some((l) => compact.includes(l) || words.some((w) => l.startsWith(w)));
+  };
+}
+
+/** A Hebrew word without its vowel letters (ו, י, א) and with final letters made regular: מוחמד, מחמד → מחמד. */
+const hebrewSkeleton = (word: string) =>
+  word.replace(/[ויא]/g, '').replace(/[ךםןףץ]/g, (c) => ({ ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ' })[c]!);
+
+/** A select / radio group for choosing whom to write to: by its name / id, or by its label. */
+const RECIPIENT_ATTR = /recipient|receiver|member|addressee|(^|[\s_-])(to|send-?to)($|[\s_-])|נמען/i;
+const RECIPIENT_LABEL = /נמען|למי|אל מי|עם מי|חבר(י|ת)?\s*(ה)?(צוות|קבוצה)|recipient|send to|contact whom|team member|member/i;
+
 // ---------------------------------------------------------------------------------------------
 // Files, README, libraries
 
@@ -212,7 +244,8 @@ async function filesAndReadme(s: SiteView, g: Grader) {
   });
 
   await g.check('שמות קבצים עם משמעות', async () => {
-    const generic = /^(page|htmlpage|untitled|new|copy|document|test|file|דף|עמוד)[\s_-]*\d*(\s*\(\d+\))?\.html?$|copy|עותק|\(\d+\)\.html?$/i;
+    // The exercise's own word for a page is not a name either: option1.html / option2.html (cgroup55).
+    const generic = /^(page|htmlpage|untitled|new|copy|document|test|file|option(al)?|opt|דף|עמוד)[\s_-]*\d*(\s*\(\d+\))?\.html?$|copy|עותק|\(\d+\)\.html?$/i;
     // Camera and download names; "whatsapp.jpg" for a picture of WhatsApp is a fine name (cgroup64).
     const camera =
       /^(IMG|DSC|DSCN|DCIM|PXL|VID|MVIMG)[_-]?\d|^WhatsApp[\s_-]?(Image|Video)|^Screenshot[\s_-]?\d|^Screen Shot|^צילום מסך|^(image|img|photo|pic|picture|תמונה)[\s_-]?\d*\.\w+$|^download(\s*\(\d+\))?\.\w+$|^[0-9a-f]{8}-[0-9a-f]{4}-|^\[/i;
@@ -294,13 +327,8 @@ async function sitePages(s: SiteView, g: Grader) {
     const names = s.site.submission.studentNames ?? [];
     if (!names.length) return;
     const emails = s.site.submission.studentEmails ?? [];
-    const text = s.pages.map((p) => `${p.static.text} ${p.static.alts} ${p.static.title}`).join(' ').toLowerCase();
-    const compact = text.replace(/[^\p{L}]/gu, '');
-    // Names written in English while the roster has them in Hebrew: the email's letters (raphi.zerbib, idobu11; cgroup56).
-    const byEmail = (email?: string) =>
-      (email?.split('@')[0].toLowerCase().split(/[^a-z]+/) ?? []).filter((w) => w.length >= 5).some((w) => compact.includes(w));
-    const found = (name: string, i: number) => name.split(/[\s-]+/).filter((w) => w.length >= 2).some((w) => text.includes(w.toLowerCase())) || byEmail(emails[i]);
-    const missing = names.filter((n, i) => !found(n, i));
+    const mentions = memberMatcher(s.pages.map((p) => `${p.static.text} ${p.static.alts} ${p.static.title}`).join(' '));
+    const missing = names.filter((n, i) => !mentions(n, emails[i]));
     if (missing.length === names.length) {
       g.flag(C.NO_TEAM_INFO, `לא נמצאו באתר השמות: ${names.join(', ')}`);
       g.review('לא נמצאו שמות חברי הקבוצה באתר (ייתכן שנכתבו באנגלית) – לבדוק ידנית');
@@ -395,9 +423,24 @@ async function contactPage(s: SiteView, g: Grader) {
   await g.check('אמצעי פנייה לכל אחד מחברי הקבוצה', async () => {
     const size = s.site.submission.students?.length ?? 0;
     if (size < 2) return;
-    const means = contact.static.emails.length + contact.static.phones.length;
-    const chooser = forms.some((f) => f.choices >= size);
-    if (means < size && !chooser) g.flag(C.CONTACT_PER_MEMBER, `בקבוצה ${size} חברים, בדף ${means} כתובות אימייל / טלפונים`);
+    // One means of the same kind per member: an email and a phone of the same person aren't two members' (cgroup53).
+    const { emails, phones } = contact.static;
+    const means = Math.max(emails.length, phones.length);
+    // A form that lets the sender pick the member: addressed to a recipient, or its options name the members.
+    // A list of subjects is not one, however long (cgroup51's "נושא הפנייה").
+    const names = s.site.submission.studentNames ?? [];
+    const chooser = forms.some((f) =>
+      f.choosers.some((c) => {
+        if (c.count < size) return false;
+        if (RECIPIENT_ATTR.test(c.attrs) || RECIPIENT_LABEL.test(c.label)) return true;
+        const mentions = memberMatcher(c.options);
+        return names.filter((n, i) => mentions(n, s.site.submission.studentEmails?.[i])).length >= Math.min(2, names.length);
+      }),
+    );
+    if (means < size && !chooser) {
+      const found = [emails.length && `${emails.length} כתובות אימייל`, phones.length && `${phones.length} מספרי טלפון`].filter(Boolean).join(' ו-') || 'אין אימייל או טלפון';
+      g.flag(C.CONTACT_PER_MEMBER, `בקבוצה ${size} חברים, בדף ${found} ואין בטופס בחירה של חבר הקבוצה`);
+    }
   });
 }
 

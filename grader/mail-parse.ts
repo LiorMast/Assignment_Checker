@@ -101,8 +101,16 @@ const hostOf = (url: string) => new URL(url).hostname.toLowerCase();
 
 const FILE_HOSTS = /(^|\.)(drive\.google|docs\.google|dropbox|wetransfer|we\.tl|onedrive\.live|1drv\.ms|sharepoint|github|mega\.nz)\./i;
 
-/** The zip link and the browsing link, as described in the procedure, plus links to file-sharing services. */
-export function classifyLinks(links: string[]): { zipUrl?: string; viewUrl?: string; externalUrls: string[] } {
+/**
+ * The zip link and the browsing link, as described in the procedure, plus links to file-sharing services.
+ * With `exercise`, links into that exercise's tarN folder come first: a mail copied from the previous
+ * exercise can show ".../tar3/..." as its text while the clickable link still goes to tar2 (cgroup55, ex3).
+ */
+export function classifyLinks(links: string[], exercise?: number): { zipUrl?: string; viewUrl?: string; externalUrls: string[] } {
+  if (exercise !== undefined) {
+    const own = (l: string) => Number(findExercise(pathOf(l)) === exercise);
+    links = [...links].sort((a, b) => own(b) - own(a));
+  }
   const zipUrl = links.find((l) => /\.zip$/i.test(pathOf(l)));
   const others = links.filter((l) => l !== zipUrl);
   const viewUrl = others.find((l) => /\.html?$/i.test(pathOf(l))) ?? others.find((l) => hostOf(l) === SERVER_HOST);

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { exercises } from '../exercises/registry';
 import { pointsFor, type Comment } from './comments';
 import { escapeHtml, gradeOf } from './output';
-import { loadRoster, type Roster } from './roster';
+import { loadExerciseRoster, type Roster } from './roster';
 import { resultsDir, submissionsDir } from './paths';
 import type { StudentResult } from './types';
 
@@ -104,7 +104,7 @@ async function main(): Promise<number> {
   fs.writeFileSync(out, md);
   console.log(`  ${path.relative(process.cwd(), out)}`);
   const html = path.join(resultsDir(exercise), 'calibration.html');
-  fs.writeFileSync(html, reportHtml(info.title, info.commentsVersion, rows, table, await loadRoster()));
+  fs.writeFileSync(html, reportHtml(info.title, info.commentsVersion, rows, table, await loadExerciseRoster(exercise)));
   console.log(`  ${path.relative(process.cwd(), html)}`);
   return 0;
 }

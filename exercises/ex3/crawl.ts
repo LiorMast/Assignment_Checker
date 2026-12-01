@@ -51,8 +51,17 @@ export interface FormFact {
   search: boolean;
   fields: { desc: string; labelled: boolean; emailLike: boolean; type: string }[];
   submit: boolean;
-  /** The largest number of choices in a select / radio group (e.g. "which member to contact"). */
-  choices: number;
+  /** Each select / radio group (e.g. "which member to contact"), to tell a member chooser from a list of subjects. */
+  choosers: {
+    /** Choices the user can pick (not a disabled or empty placeholder). */
+    count: number;
+    /** The control's name and id. */
+    attrs: string;
+    /** Its label (a radio group's legend). */
+    label: string;
+    /** The choices' texts and values. */
+    options: string;
+  }[];
 }
 
 export interface ColorFact {
@@ -421,24 +430,33 @@ function staticFacts({ library }: { library: string }): StaticFacts {
     const submit =
       !!form.querySelector('button:not([type]), button[type="submit" i], input[type="submit" i], input[type="image" i]') ||
       (!!form.id && !!document.querySelector(`[form="${CSS.escape(form.id)}"][type="submit" i]`));
-    const radios = new Map<string, number>();
-    all<HTMLInputElement>('input[type="radio" i]', form).forEach((r) => radios.set(r.name, (radios.get(r.name) ?? 0) + 1));
-    const selects = all<HTMLSelectElement>('select', form).map((s) => Array.from(s.options).filter((o) => o.value.trim() !== '' && !o.disabled).length);
+    const choosers: FormFact['choosers'] = all<HTMLSelectElement>('select', form).map((s) => {
+      const options = Array.from(s.options).filter((o) => o.value.trim() !== '' && !o.disabled);
+      return { count: options.length, attrs: `${s.name} ${s.id}`, label: labelText(s), options: options.map((o) => `${norm(o.textContent)} ${o.value}`).join(' | ') };
+    });
+    const radios = new Map<string, HTMLInputElement[]>();
+    all<HTMLInputElement>('input[type="radio" i]', form).forEach((r) => radios.set(r.name, [...(radios.get(r.name) ?? []), r]));
+    for (const [name, group] of radios) {
+      const legend = norm(group[0].closest('fieldset')?.querySelector('legend')?.textContent);
+      choosers.push({ count: group.length, attrs: name, label: legend, options: group.map((r) => `${labelText(r)} ${r.value}`).join(' | ') });
+    }
     const search = form.getAttribute('role') === 'search' || (fields.length <= 1 && fields.some((f) => f.type === 'search'));
-    return { search, fields, submit, choices: Math.max(0, ...radios.values(), ...selects) };
+    return { search, fields, submit, choosers };
   });
 
   // Contact details.
   const anchors = all<HTMLAnchorElement>('a[href]');
   const emails = new Set<string>();
   const phones = new Set<string>();
+  // One form for a number, so a tel: link and its text (+972-50..., 050...) count once.
+  const phone = (raw: string) => raw.replace(/[^\d]/g, '').replace(/^972/, '0');
   anchors.forEach((a) => {
     const href = a.getAttribute('href') ?? '';
     if (/^mailto:/i.test(href)) emails.add(href.slice(7).split('?')[0].trim().toLowerCase());
-    if (/^tel:/i.test(href)) phones.add(href.slice(4).replace(/[^\d+]/g, ''));
+    if (/^tel:/i.test(href)) phones.add(phone(href.slice(4)));
   });
   for (const m of text.matchAll(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g)) emails.add(m[0].toLowerCase());
-  for (const m of text.matchAll(/(?:\+972[-\s]?|0)(?:5\d|[2-9])[-\s]?\d{3}[-\s]?\d{4}/g)) phones.add(m[0].replace(/[^\d]/g, '').replace(/^972/, '0'));
+  for (const m of text.matchAll(/(?:\+972[-\s]?|0)(?:5\d|[2-9])[-\s]?\d{3}[-\s]?\d{4}/g)) phones.add(phone(m[0]));
 
   const links: LinkFact[] = anchors.map((a) => ({
     attr: a.getAttribute('href') ?? '',

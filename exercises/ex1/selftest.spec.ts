@@ -9,8 +9,8 @@ import { assignGroup, linkProblems, titleProblems } from '../../grader/mail-pars
 import { applyEdits, editsProblem, type GradeEdits } from '../../grader/edits';
 import { DATA_SHEET, studentRows, writeWorkbook } from '../../grader/output';
 import { exercises } from '../registry';
-import { foreignGroups, linksFromText } from '../../grader/prepare';
-import { loadRoster, rosterFromRows } from '../../grader/roster';
+import { foreignGroups, linksFromText, manualFolderId } from '../../grader/prepare';
+import { applyGroupMembers, loadRoster, rosterFromRows } from '../../grader/roster';
 import { gradeOf } from '../../grader/output';
 import { ROOT } from '../../grader/paths';
 import { checkLivePage, checkProtocol, textSimilarity } from '../../grader/protocol';
@@ -353,6 +353,34 @@ test.describe('submission procedure', () => {
     expect(of('207417445')).toMatchObject({ grade: null, status: 'לבדיקה ידנית' });
     expect(of('123456789')).toMatchObject({ group: 'cgroup99', grade: 90 }); // not in the roster: kept at the end
     expect(rows.filter((r) => r.group === 'cgroup51').every((r) => r.status === 'לא הוגש')).toBe(true);
+  });
+
+  // ex3: cgroup69's two students were allowed to submit apart (group-members.json), for that exercise only.
+  test('group members for one exercise: a student graded apart from the group', () => {
+    const warnings: string[] = [];
+    const split = applyGroupMembers(roster, { cgroup74: ['318254471'], cgroup98: ['1'] }, (m) => warnings.push(m));
+    expect(split.groups.get('cgroup74')!.map((s) => s.id)).toEqual(['318254471']);
+    expect(split.groups.get('326272341')!.map((s) => s.name)).toEqual(['סיון ברוך']);
+    expect(split.byEmail.get('sivan.baruch200@gmail.com')).toBe('326272341');
+    expect(split.splitFrom!.get('326272341')).toBe('cgroup74');
+    expect(roster.groups.get('cgroup74')!.length).toBe(2); // the roster itself is unchanged
+    expect(warnings).toEqual(['"cgroup98" is not a group in the roster, ignored']);
+    expect(manualFolderId('326272341')).toBe('326272341');
+    expect(manualFolderId('cgroup74')).toBe('cgroup74');
+    expect(manualFolderId('notes')).toBeUndefined();
+
+    const result = (id: string, students: string[], group?: string) =>
+      ({ id, source: '', group, students, graded: true, flags: [{ key: 'X', no: 14, text: '', points: 10 }], review: [] }) as StudentResult;
+    // Not submitted yet: 0, listed next to the group; the group's grade goes to its remaining student only.
+    let rows = studentRows([result('cgroup74', ['318254471'], 'cgroup74')], split);
+    const of = (id: string) => rows.find((r) => r.id === id)!;
+    expect(of('318254471')).toMatchObject({ group: 'cgroup74', grade: 90 });
+    expect(of('326272341')).toMatchObject({ group: 'cgroup74 (בנפרד)', grade: 0, status: 'לא הוגש' });
+    expect(rows.findIndex((r) => r.id === '326272341')).toBe(rows.findIndex((r) => r.id === '318254471') + 1);
+    // Her own submission, named by her ID.
+    rows = studentRows([result('cgroup74', ['318254471'], 'cgroup74'), result('326272341', ['326272341'])], split);
+    expect(of('326272341')).toMatchObject({ grade: 90, status: 'נבדק' });
+    expect(rows.filter((r) => r.id === '326272341')).toHaveLength(1);
   });
 
   for (const [name, group, viewUrl, zipUrl, ok] of links) {

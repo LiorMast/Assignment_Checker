@@ -139,3 +139,39 @@ Check fixes:
 | cgroup60, cgroup50 | The exercise's own PDF in the zip was allowed; CV PDFs linked from a page must stay allowed | `README_FILE` allows PDFs only when named readme. Files the pages link to are site content: `Site.linked`, read by `checkProtocol`. |
 
 Each fix has a self-test in `exercises/ex3/selftest.spec.ts`, under "Calibrated against the hand grading of the first 9 submissions". The 130MB of videos in cgroup50 (preload="metadata") were not deducted by hand; HEAVY_IMAGES still measures images only.
+
+### Calibrated against the hand grading of 9 more submissions (round 2, 2026-11-26)
+
+The groups fetched by 2026-11-26 add cgroup51, 53, 55, 59, 62, 67, 69, 70 and 74. They were graded by hand first, the same way as round 1 (every page at 375/720/1366px, every source file, CSS, README and mail). The round-1 groups were graded again with the same hand grades. Before: 10/18 agreed. Of the new groups 2/9 agreed. cgroup61 from round 1 no longer agreed, because it sent a new mail with a fixed link. After: 18/18. v1 was edited in place (no ex3 grades had been published), and no comment was added or renumbered.
+
+Hand grading corrected, the script was right:
+
+| Group | Script finding |
+|---|---|
+| cgroup51, cgroup53 | White on salmon in the nav and buttons; coral headings on light grey. Both 2.29:1, below round 1's cgroup61 (2.33:1, hand-graded as hard to read). (LOW_CONTRAST) |
+| cgroup53, 55, 62, 70 | Identical blocks per page that were never merged (`.contact-intro`/`.jobs-intro`, four `.X-intro` blocks, three page h2s). A second block at the end of the CSS redefines body, header, .menu_item, .btn, footer. (CSS_NOT_EFFICIENT) |
+| cgroup55 | A confirmation message shown with `:target`, written in CSS only, is an extra ("כל רעיון שנראה לכם מתאים שתכתבו בעצמכם"). (NO_EXTRAS removed) |
+| cgroup61 | Sent a new mail on 26.11, with approval, after renaming the folder: its links no longer have a space. (SUBMIT_LINKS removed) |
+| cgroup67 | stadium.png is 16:9 among 4:3 photos, 288px next to 385px (GALLERY_UNEVEN). The send control is `<input type="button">`, which doesn't send the form (FORM_INCOMPLETE). |
+| cgroup70 | `Images/staryboy.jpg` for the file `Staryboy.jpg` (PATH_CASE, 0 points) |
+
+Check fixes:
+
+| Group | Case | Fix |
+|---|---|---|
+| cgroup53 | The page's only email and phone were the same member's, and they counted as two members' means | CONTACT_PER_MEMBER counts one kind of means per member: `max(emails, phones)`, not their sum. |
+| cgroup53 | A `tel:+972-50…` link and its text `050-…` counted as two numbers | The crawler writes every phone number in one form (digits, 972 → 0). |
+| cgroup51 | A select of three message subjects counted as a way to reach each member | A form control is a member chooser only when its name/id or label says recipient (`to`, `recipient`, `member`, נמען, למי…) or its options name at least two members. `FormFact.choosers` replaces `choices`. |
+| cgroup62 | The members' email addresses on the contact page counted as introducing the team | `memberMatcher` removes email addresses from the text before matching names. |
+| cgroup69 | "Abrar" on the site, abrarosh404 in the roster: not found | An English word of 5+ letters that starts the email's letters also matches. |
+| cgroup67 | "מחמד זאיד" on the site, "מוחמד זייד" in the roster: found before only through his email on the page | Hebrew words also match without the vowel letters ו/י/א, when 4+ letters are left (shorter ones match ordinary words: שמיר/שמור). |
+| cgroup55 | Optional pages named `option1.html` / `option2.html` | FILE_NAMES: `option`, `optional`, `opt` are generic page names. |
+| cgroup55 (fetch) | The mail's text showed `tar3` links, its clickable links went to `tar2` (the ex2 submission), and the tar2 zip was downloaded | `classifyLinks(links, exercise)` (shared): links into the resolved exercise's `tarN` folder come first. The other folder is recorded as a violation in the fetch report. |
+
+Each fix has a self-test in `exercises/ex3/selftest.spec.ts`, under "round 2". `classifyLinks` has a unit test.
+
+cgroup69: the course staff allowed its two students (Abrar, Sivan) to submit separately in ex3. `manual-submissions/ex3/group-members.json` keeps Abrar alone in cgroup69 (TEAM_PARTIAL and CONTACT_PER_MEMBER no longer apply: 97). Sivan is graded under her student ID once she submits (`applyGroupMembers`, shared; test in the ex1 self-tests).
+
+Open questions for the course staff (not graded by the script):
+- cgroup55's mail linked to the ex2 folder. Is that a SUBMIT_LINKS deduction?
+- cgroup59 submitted one minute late, and cgroup61 resubmitted on 26.11 with approval. No comment in the table deducts for lateness.

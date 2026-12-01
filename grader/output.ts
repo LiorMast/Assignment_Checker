@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { ExerciseInfo } from '../exercises/registry';
 import { pointsLabel, type Comment } from './comments';
 import { applyEdits, loadEdits, type AppliedEdits, type GradeEdits } from './edits';
-import { loadRoster, ROSTER_FILE, type Roster } from './roster';
+import { loadExerciseRoster, ROSTER_FILE, type Roster } from './roster';
 import type { StudentResult } from './types';
 
 /** 100 minus the deductions (or the grader's hand grade); undefined when the submission could not be graded. */
@@ -28,7 +28,7 @@ export async function writeOutputs(dir: string, exercise: ExerciseInfo, results:
   for (const r of applied.results) fs.writeFileSync(path.join(dir, 'feedback', `${r.id}.txt`), feedback(edited, r));
   await writeWorkbook(path.join(dir, 'grades.xlsx'), exercise, results, edits);
   fs.writeFileSync(path.join(dir, 'summary.html'), summaryHtml(edited, applied.results));
-  const roster = await loadRoster();
+  const roster = await loadExerciseRoster(exercise.key);
   const students = path.join(dir, 'students.xlsx');
   if (roster) await writeStudentsReport(students, edited, applied.results, roster);
   else fs.rmSync(students, { force: true });
@@ -71,7 +71,7 @@ export interface StudentRow {
  * without a submission get 0 ("לא הוגש"); submissions that couldn't be graded get no grade. Graded
  * submissions whose group isn't in the roster come last, so no grade is lost.
  */
-export function studentRows(results: StudentResult[], roster: Pick<Roster, 'groups'>): StudentRow[] {
+export function studentRows(results: StudentResult[], roster: Pick<Roster, 'groups' | 'splitFrom'>): StudentRow[] {
   const byGroup = new Map(results.map((r) => [r.group ?? r.id, r]));
   const row = (group: string, name: string, id: string, email: string, r?: StudentResult): StudentRow => {
     const grade = r ? gradeOf(r) : 0;
@@ -79,8 +79,10 @@ export function studentRows(results: StudentResult[], roster: Pick<Roster, 'grou
     const comments = r?.flags.map((f) => f.no).join(',') ?? '';
     return { group, name, id, email, grade: grade ?? null, comments, status, review: r?.review.join('\n') ?? '' };
   };
-  const sorted = [...roster.groups].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
-  const rows = sorted.flatMap(([group, students]) => students.map((s) => row(group, s.name, s.id, s.email, byGroup.get(group))));
+  // A student graded apart from the roster group (group-members.json) is listed under that group, marked.
+  const label = (group: string) => (roster.splitFrom?.has(group) ? `${roster.splitFrom.get(group)} (בנפרד)` : group);
+  const sorted = [...roster.groups].sort(([a], [b]) => label(a).localeCompare(label(b), undefined, { numeric: true }));
+  const rows = sorted.flatMap(([group, students]) => students.map((s) => row(label(group), s.name, s.id, s.email, byGroup.get(group))));
   for (const r of results) {
     if (roster.groups.has(r.group ?? r.id)) continue;
     const ids = r.students?.length ? r.students : [r.group ? '' : r.id];

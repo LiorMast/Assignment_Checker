@@ -5,6 +5,7 @@ import { readDocx, writeDocx } from '../../grader/docx';
 import { expect, openSite, test } from '../../grader/fixtures';
 import { Grader } from '../../grader/grader';
 import { checkHoneypot, findHoneypot, patternOf, plantToken, type Honeypot } from '../../grader/honeypot';
+import { classifyLinks } from '../../grader/mail-parse';
 import { gradeOf } from '../../grader/output';
 import { ROOT } from '../../grader/paths';
 import { findEntryHtml } from '../../grader/prepare';
@@ -50,6 +51,10 @@ const PAGES = ['index.html', 'pages/gallery.html', 'pages/contact.html', 'pages/
 const STUDENTS = { students: ['000000018', '000000026'], studentNames: ['נועה לוי', 'איתי כהן'] };
 const CSS = 'css/style.css';
 const appendCss = (rule: string): Edit => [/$/, `\n${rule}\n`];
+// The contact page's member select (with its label), and the members' email lines.
+const MEMBER_SELECT = /<label for="member">[\s\S]*?<\/select>/;
+const NOA_EMAIL = '<p><a href="mailto:noa.levi@example.com">noa.levi@example.com</a></p>';
+const ITAY_EMAIL_GONE: Edit = ['<p><a href="mailto:itay.cohen@example.com">itay.cohen@example.com</a></p>', '<p>אפשר לפנות דרך הטופס</p>'];
 /** The rules inside the phone media query (max-width: 480px). */
 const PHONE_CSS = '/* Phones (up to 480px): one column, a smaller header */\n@media (max-width: 480px) {';
 const navItem = (href: string) => new RegExp(`\\s*<li><a href="[^"]*${href}"[^>]*>[^<]*</a></li>`);
@@ -629,6 +634,122 @@ const cases: Case[] = [
     expected: [],
   },
 
+  // Calibrated against the hand grading of 9 more submissions (round 2, 2026-11-26).
+  {
+    // cgroup53: the only email and phone on the contact page are the same member's.
+    name: "one member's email and phone, nothing for the other",
+    edits: {
+      'pages/contact.html': [
+        [MEMBER_SELECT, ''],
+        ITAY_EMAIL_GONE,
+        [NOA_EMAIL, `${NOA_EMAIL}\n                        <p><a href="tel:+972-50-1234567">050-1234567</a></p>`],
+      ],
+    },
+    expected: ['CONTACT_PER_MEMBER'],
+    grade: 97,
+  },
+  {
+    // cgroup51: a select of subjects is not a way to reach each member, however many options it has.
+    name: 'a select of subjects instead of the members',
+    edits: {
+      'pages/contact.html': [
+        [MEMBER_SELECT, '<label for="topic">נושא הפנייה</label>\n                <select id="topic" name="topic">\n                    <option value="trail">המלצה על מסלול</option>\n                    <option value="story">שיתוף חוויה</option>\n                    <option value="question">שאלה</option>\n                </select>'],
+        ITAY_EMAIL_GONE,
+      ],
+    },
+    expected: ['CONTACT_PER_MEMBER'],
+    grade: 97,
+  },
+  {
+    // cgroup59 (id="to"), cgroup56 (name="recipient", options in English): addressed to a recipient.
+    name: 'a recipient select with the names in English',
+    edits: {
+      'pages/contact.html': [
+        [MEMBER_SELECT, '<label for="to">שליחה אל</label>\n                <select id="to" name="to">\n                    <option value="noa">Noa</option>\n                    <option value="itay">Itay</option>\n                    <option value="both">לשנינו</option>\n                </select>'],
+        ITAY_EMAIL_GONE,
+      ],
+    },
+    expected: [],
+  },
+  {
+    // A radio group whose options are the members' names is a chooser, whatever its legend says.
+    name: "radio buttons with the members' names",
+    edits: {
+      'pages/contact.html': [
+        [
+          MEMBER_SELECT,
+          '<fieldset>\n                    <legend>פנייה אישית</legend>\n                    <label><input type="radio" name="person" value="1" checked> נועה לוי</label>\n                    <label><input type="radio" name="person" value="2"> איתי כהן</label>\n                </fieldset>',
+        ],
+        ITAY_EMAIL_GONE,
+      ],
+    },
+    expected: [],
+  },
+  {
+    // cgroup62: the members' emails on the contact page are not an introduction of the team.
+    name: "the members only in their email addresses",
+    edits: { 'pages/contact.html': [[/noa\.levi@example\.com/g, 'dana.shamir@gmail.com'], [/itay\.cohen@example\.com/g, 'yossi.berko1@gmail.com']] },
+    submission: { studentNames: ['דנה שמיר', 'יוסי ברקוביץ'], studentEmails: ['dana.shamir@gmail.com', 'yossi.berko1@gmail.com'] },
+    expected: ['NO_TEAM_INFO'],
+    grade: 94,
+    review: true,
+  },
+  {
+    // cgroup69: "Abrar" on the site, abrarosh404@gmail.com in the roster.
+    name: 'English first names that start the email addresses',
+    edits: { '*.html': [['© 2026 נועה לוי ואיתי כהן – שבילים', '© 2026 Shiran &amp; Yonatan – שבילים']] },
+    submission: { studentNames: ['שירן לוי', 'יונתן בר'], studentEmails: ['shiranosh404@gmail.com', 'yonatanb22@gmail.com'] },
+    expected: [],
+  },
+  {
+    // cgroup67: "מחמד זאיד" on the site, "מוחמד זייד" in the roster (and only his email has the roster's spelling).
+    name: 'a name spelled with other vowel letters',
+    edits: { '*.html': [['© 2026 נועה לוי ואיתי כהן – שבילים', '© 2026 נועה לוי ומחמד זאיד – שבילים']] },
+    submission: { studentNames: ['נועה לוי', 'מוחמד זייד'], studentEmails: ['noa.levi@example.com', 'muhammad1zayed@gmail.com'] },
+    expected: [],
+  },
+  {
+    // A short name's skeleton (שמיר → שמר) doesn't match an ordinary word (שמור).
+    name: 'a short name whose skeleton is an ordinary word',
+    edits: { 'index.html': [['</main>', '<p>שמור על השבילים נקיים.</p>\n    </main>']] },
+    submission: { studentNames: ['נועה לוי', 'דנה שמיר'] },
+    expected: ['TEAM_PARTIAL'],
+    grade: 100,
+  },
+  {
+    // cgroup55: the optional pages named after the exercise's word for them.
+    name: 'an optional page named option1.html',
+    edits: { '*.html': [['trails.html', 'option1.html']] },
+    setup: (dir) => fs.renameSync(path.join(dir, 'pages/trails.html'), path.join(dir, 'pages/option1.html')),
+    expected: ['FILE_NAMES'],
+    grade: 99,
+  },
+  {
+    // cgroup67: <input type="button"> doesn't send the form.
+    name: 'the send button is type="button"',
+    edits: { 'pages/contact.html': [['<button class="btn" type="submit">שליחה</button>', '<input class="btn" type="button" value="שליחה">']] },
+    expected: ['FORM_INCOMPLETE'],
+    grade: 99,
+  },
+  {
+    // cgroup55: a confirmation shown with :target, written in CSS only, is an extra.
+    name: 'no animation or transition, a :target confirmation',
+    edits: {
+      [CSS]: [
+        [/\s*animation: [^;]*;/, ''],
+        [/\s*transition: [^;]*;/g, ''],
+        [/\s*transform: translateY\(-2px\);/, ''],
+        [/@keyframes fade-in \{[\s\S]*?\n\}\n/, ''],
+        appendCss('/* Confirmation after sending (the form goes to #sent) */\n.sent {\n    display: none;\n}\n\n.sent:target {\n    display: block;\n}'),
+      ],
+      'pages/contact.html': [
+        ['action="#"', 'action="#sent"'],
+        ['</form>', '</form>\n            <p class="sent" id="sent">ההודעה נשלחה, תודה!</p>'],
+      ],
+    },
+    expected: [],
+  },
+
   // Another exercise handed in as ex3: a one-page Bootstrap site.
   {
     name: "exercise 2's solution handed in as exercise 3",
@@ -780,6 +901,16 @@ test('entry page without an index.html: the view link, then a home-like name', (
   // An index.html still comes first (ex1, ex2 and most submissions).
   const withIndex = make(['a/home.html', 'a/b/index.html']);
   expect(rel(withIndex, findEntryHtml(withIndex))).toBe('a/b/index.html');
+});
+
+test("mail links: the exercise's own tarN folder wins", () => {
+  // cgroup55: the mail shows .../tar3/... as text, but the clickable links (found first) still go to tar2.
+  const base = 'https://proj.ruppin.ac.il/cgroup55/test1';
+  const links = [`${base}/tar2/Ex2/index.html`, `${base}/tar2/Ex2.zip`, `${base}/tar3/Ex3/index.html`, `${base}/tar3/Ex3.zip`];
+  expect(classifyLinks(links, 3)).toMatchObject({ viewUrl: `${base}/tar3/Ex3/index.html`, zipUrl: `${base}/tar3/Ex3.zip` });
+  // Without the exercise (or with only other folders), the first links are taken, as before.
+  expect(classifyLinks(links)).toMatchObject({ viewUrl: `${base}/tar2/Ex2/index.html`, zipUrl: `${base}/tar2/Ex2.zip` });
+  expect(classifyLinks(links.slice(0, 2), 3)).toMatchObject({ viewUrl: `${base}/tar2/Ex2/index.html`, zipUrl: `${base}/tar2/Ex2.zip` });
 });
 
 // ---------------------------------------------------------------------------------------------
