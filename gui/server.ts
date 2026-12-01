@@ -1,0 +1,197 @@
+import fs from 'node:fs';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { ROOT } from '../grader/paths';
+import { buildClient } from './bundle';
+import { registerFileRoutes, serveFile } from './files';
+import { checkRequest, HttpError, Router, sendJson } from './http';
+
+/**
+ * The control panel's server (`npm run gui`): the shell page, the client bundle, the JSON API and
+ * the data files. Every request passes `checkRequest` (Host header, X-Grader on changes) before routing.
+ */
+
+const PUBLIC = path.join(ROOT, 'gui', 'public');
+const DEFAULT_PORT = 5170;
+
+/** What the route modules share (`registerXxxApi(router, ctx)`). Later tasks add the event hub, the jobs and the rebuilder. */
+export interface AppContext {
+  /** `--dev`: the client bundle is rebuilt on every request for /app.js. */
+  dev: boolean;
+  /** The client bundle (built once at startup, or per call with `dev`). */
+  client(): Promise<string>;
+}
+
+function registerShellRoutes(router: Router, ctx: AppContext): void {
+  // The app may frame its own pages (previews), but no other site may frame the app.
+  router.add('GET', '/', (_req, res) => serveFile(res, path.join(PUBLIC, 'index.html'), { csp: "frame-ancestors 'self'" }));
+  router.add('GET', '/app.css', (_req, res) => serveFile(res, path.join(PUBLIC, 'app.css')));
+  router.add('GET', '/app.js', async (_req, res) => {
+    const code = await ctx.client();
+    res.writeHead(200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Content-Length': Buffer.byteLength(code),
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(code);
+  });
+}
+
+/** Extra host names allowed in the Host header (GUI_HOSTS, comma-separated). */
+const guiHosts = () => (process.env.GUI_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+
+async function handleRequest(router: Router, extraHosts: string[], req: IncomingMessage, res: ServerResponse): Promise<void> {
+  try {
+    const refused = checkRequest(req, extraHosts);
+    if (refused) throw refused;
+    // No CORS: a preflight is refused, so other sites can't send the X-Grader header.
+    if (req.method === 'OPTIONS') throw new HttpError(405, 'OPTIONS אינו נתמך');
+    if (!(await router.handle(req, res))) throw new HttpError(404, 'הכתובת לא נמצאה');
+  } catch (error) {
+    sendError(req, res, error);
+  }
+}
+
+function sendError(req: IncomingMessage, res: ServerResponse, error: unknown): void {
+  if (!(error instanceof HttpError)) console.error(`${req.method} ${req.url} failed:`, error);
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  // A body that wasn't read (refused, or too large) is not drained: the connection is closed instead.
+  if (!req.complete) res.setHeader('Connection', 'close');
+  const status = error instanceof HttpError ? error.status : 500;
+  sendJson(res, status, { error: error instanceof Error ? error.message : String(error) });
+}
+
+/** The URL to print for a listening address: `localhost` for the wildcard addresses. */
+function displayHost(host: string): string {
+  if (host === '0.0.0.0' || host === '::' || host === '') return 'localhost';
+  return host.includes(':') ? `[${host}]` : host;
+}
+
+export async function startServer(opts: { port: number; host: string; dev?: boolean }): Promise<{ url: string; close(): Promise<void> }> {
+  const dev = !!opts.dev;
+  // Built before listening, so a broken client fails the start instead of the first page load.
+  const built = dev ? undefined : await buildClient();
+  const ctx: AppContext = { dev, client: dev ? buildClient : async () => built! };
+  const router = new Router();
+  registerShellRoutes(router, ctx);
+  registerFileRoutes(router);
+
+  const extraHosts = guiHosts();
+  const server = http.createServer((req, res) => void handleRequest(router, extraHosts, req, res));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port, opts.host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://${displayHost(opts.host)}:${port}`,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+        // Long-lived connections (keep-alive, event streams) would keep close() waiting.
+        server.closeAllConnections();
+      }),
+  };
+}
+
+/** The machine's non-internal IPv4 addresses. */
+export function lanIPv4(): string[] {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter((a): a is os.NetworkInterfaceInfo => !!a && a.family === 'IPv4' && !a.internal)
+    .map((a) => a.address);
+}
+
+function readProcVersion(): string {
+  try {
+    return fs.readFileSync('/proc/version', 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** 172.16.0.0/12: the range WSL2's NAT network uses. */
+const inWslNatRange = (ip: string) => {
+  const [a, b] = ip.split('.').map(Number);
+  return a === 172 && b >= 16 && b <= 31;
+};
+
+/** WSL2 in NAT mode: the kernel is Microsoft's and every LAN address is in WSL's private range, so the LAN can't reach us. */
+export function isWslNat(procVersion = readProcVersion(), ips = lanIPv4()): boolean {
+  return /microsoft/i.test(procVersion) && ips.length > 0 && ips.every(inWslNatRange);
+}
+
+/** The one-time Windows steps that let LAN devices reach the server, or undefined when they aren't needed. */
+export function wslNatHint(procVersion: string, ips: string[], port: number): string | undefined {
+  if (!isWslNat(procVersion, ips)) return undefined;
+  return [
+    'WSL2 runs in NAT mode, so other devices on the LAN cannot reach this server yet. Once, on Windows:',
+    '  1. Put these lines in %UserProfile%\\.wslconfig (create the file if needed):',
+    '       [wsl2]',
+    '       networkingMode=mirrored',
+    '  2. Run "wsl --shutdown" in Windows, then open WSL again and restart "npm run gui".',
+    '  3. Allow the port through the firewall, in an admin PowerShell:',
+    `       New-NetFirewallRule -DisplayName "Grader GUI" -Direction Inbound -Protocol TCP -LocalPort ${port} -Action Allow`,
+    '  Details (and a netsh portproxy alternative): the control panel section of README.md.',
+  ].join('\n');
+}
+
+const USAGE = 'usage: npm run gui -- [--port N] [--local] [--dev]';
+
+/** `--port N` (else GUI_PORT, else 5170), `--local` (127.0.0.1 only), `--dev` (rebuild the client per request). */
+export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): { port: number; host: string; dev: boolean } {
+  let port: string | undefined;
+  let local = false;
+  let dev = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--local') local = true;
+    else if (arg === '--dev') dev = true;
+    else if (arg === '--port') port = argv[++i];
+    else if (arg.startsWith('--port=')) port = arg.slice('--port='.length);
+    else throw new Error(`unknown option ${arg}`);
+  }
+  const value = port ?? env.GUI_PORT ?? String(DEFAULT_PORT);
+  const n = Number(value);
+  if (!/^\d+$/.test(value) || n > 65535) throw new Error(`invalid port "${value}"`);
+  return { port: n, host: local ? '127.0.0.1' : '0.0.0.0', dev };
+}
+
+async function main(): Promise<void> {
+  let options: ReturnType<typeof parseArgs>;
+  try {
+    options = parseArgs(process.argv.slice(2));
+  } catch (error) {
+    console.error(`${(error as Error).message}\n${USAGE}`);
+    process.exit(1);
+  }
+  let url: string;
+  try {
+    ({ url } = await startServer(options));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EADDRINUSE') console.error(`Port ${options.port} is in use (is the GUI already running?). Pick another with --port or GUI_PORT.`);
+    else console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+  const port = Number(new URL(url).port);
+  console.log(`GUI listening on ${url}`);
+  if (options.dev) console.log('  dev mode: the client is rebuilt on every load of /app.js');
+  if (options.host !== '127.0.0.1') {
+    const ips = lanIPv4();
+    for (const ip of ips) console.log(`  on the LAN: http://${ip}:${port}`);
+    const hint = wslNatHint(readProcVersion(), ips, port);
+    if (hint) console.log(hint);
+  }
+}
+
+if (require.main === module) void main();
