@@ -1,4 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import ExcelJS from 'exceljs';
+import { C } from '../exercises/ex1/comments';
+import { GRADES_HASH_FILE } from '../grader/output';
+import { sha256 } from '../grader/files';
 import fs from 'node:fs';
 import http, { type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -363,5 +368,144 @@ test.describe('request checks', () => {
     expect(wslNatHint(wsl, ['192.168.1.20'], 5170)).toBeUndefined();
     expect(wslNatHint(wsl, [], 5170)).toBeUndefined();
     expect(wslNatHint('Linux version 6.8.0-generic', ['172.17.0.2'], 5170)).toBeUndefined();
+  });
+});
+
+const GRADER = { 'X-Grader': '1', 'Content-Type': 'application/json' };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test.describe('grades api', () => {
+  test.describe.configure({ mode: 'default' });
+  let server: TestServer;
+  let dataRoot: string;
+  let events: any[] = [];
+  let abort: AbortController;
+  const children: ChildProcess[] = [];
+  const summary = () => path.join(dataRoot, 'results', 'ex1', 'summary.html');
+  const mtime = () => (fs.existsSync(summary()) ? fs.statSync(summary()).mtimeMs : 0);
+  const patch = (body: unknown) => fetch(`${server.url}/api/exercises/ex1/edits`, { method: 'PATCH', headers: GRADER, body: JSON.stringify(body) });
+  const post = (route: string, body: unknown = {}) => fetch(`${server.url}/api/exercises/ex1/${route}`, { method: 'POST', headers: GRADER, body: JSON.stringify(body) });
+  const waitFor = async (check: () => boolean, ms = 10_000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (check()) return true;
+    return check();
+  };
+
+  test.beforeAll(async () => {
+    dataRoot = makeDataRoot(test.info().outputPath('data'));
+    server = await startTestServer(dataRoot);
+    abort = new AbortController();
+    const res = await fetch(`${server.url}/api/events`, { signal: abort.signal });
+    const reader = res.body!.getReader();
+    let buffer = '';
+    void (async () => {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          buffer += new TextDecoder().decode(value);
+          for (let i; (i = buffer.indexOf('\n\n')) >= 0; buffer = buffer.slice(i + 2)) {
+            const line = buffer.slice(0, i).split('\n').find((l) => l.startsWith('data: '));
+            if (line) events.push(JSON.parse(line.slice(6)));
+          }
+        }
+      } catch {}
+    })();
+  });
+  test.afterAll(async () => {
+    abort?.abort();
+    for (const c of children) c.kill('SIGKILL');
+    await server?.stop();
+  });
+
+  test('grades load with the edits', async () => {
+    const res = await fetch(`${server.url}/api/exercises/ex1/grades`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.base.results).toHaveLength(3);
+    expect(body.base.meta.exercise).toBe('ex1');
+    expect(body.edits.version).toBe(1);
+    expect(body.excel).toEqual({ open: false, changes: null });
+    expect((await fetch(`${server.url}/api/exercises/..%2Fx/grades`)).status).toBe(404);
+  });
+
+  test('a patch is saved and the reports are rebuilt', async () => {
+    const res = await patch({ patch: { groups: { cgroup01: { checked: true } } }, base: { groups: { cgroup01: null } } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    const saved = JSON.parse(fs.readFileSync(path.join(dataRoot, 'manual-submissions', 'ex1', 'grade-edits.json'), 'utf8'));
+    expect(saved.groups.cgroup01.checked).toBe(true);
+    expect(await waitFor(() => fs.existsSync(summary()) && fs.readFileSync(summary(), 'utf8').includes('נבדק'))).toBe(true);
+    expect(events.some((e) => e.type === 'changed' && e.what === 'edits' && e.exercise === 'ex1')).toBe(true);
+    expect(await waitFor(() => events.some((e) => e.type === 'rebuild' && e.state === 'done'))).toBe(true);
+  });
+
+  test('a stale patch is refused', async () => {
+    const res = await patch({ patch: { groups: { cgroup01: { checked: false } } }, base: { groups: { cgroup01: null } } });
+    expect(res.status).toBe(409);
+    expect((await res.json()).conflicts.groups.cgroup01.checked).toBe(true);
+  });
+
+  test('the rebuild waits for a CLI holding the lock', async () => {
+    const lockModule = path.join(path.resolve(__dirname, '..'), 'grader', 'lock').replace(/\\/g, '/');
+    const code = `const { tryLock } = require('${lockModule}'); const l = tryLock('ex1', 'grade'); console.log('heldBy' in l ? 'busy' : 'locked'); setTimeout(() => { l.release(); process.exit(0); }, 8000);`;
+    const holder = spawn(process.execPath, [require.resolve('tsx/cli'), '-e', code], { env: { ...process.env, GRADER_DATA_ROOT: dataRoot }, stdio: ['ignore', 'pipe', 'inherit'] });
+    children.push(holder);
+    await new Promise<void>((resolve, reject) => {
+      holder.on('error', reject);
+      holder.stdout!.on('data', (d) => (String(d).includes('locked') ? resolve() : reject(new Error(`holder said ${d}`))));
+    });
+    const held = Date.now();
+    const before = mtime();
+    const res = await patch({ patch: { groups: { cgroup01: { checked: false } } }, base: { groups: { cgroup01: { checked: true } } } });
+    expect(res.status).toBe(200);
+    await sleep(3000);
+    expect(mtime()).toBe(before);
+    expect(await waitFor(() => mtime() > before, 14_000)).toBe(true);
+    // Only after the holder let go (it releases 8 s after taking the lock).
+    expect(Date.now() - held).toBeGreaterThan(6000);
+  });
+
+  test('Excel changes block the rebuild until imported', async () => {
+    const file = path.join(dataRoot, 'results', 'ex1', 'grades.xlsx');
+    expect(await waitFor(() => fs.existsSync(file))).toBe(true);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(file);
+    const sheet = workbook.getWorksheet('ex1') ?? workbook.worksheets[0];
+    for (let i = 3; i <= sheet.rowCount; i++) {
+      const row = sheet.getRow(i);
+      if (String(row.getCell(5).value ?? '') === 'cgroup01' || String(row.getCell(1).value ?? '') === 'cgroup01') row.getCell(3).value = `${C.NO_HEADER.no},${C.FEW_BOXES.no}`;
+    }
+    await workbook.xlsx.writeFile(file);
+
+    const grades = await (await fetch(`${server.url}/api/exercises/ex1/grades`)).json();
+    expect(grades.excel.changes.groups.length).toBeGreaterThan(0);
+
+    events.length = 0;
+    expect((await patch({ patch: { groups: { cgroup01: { checked: true } } }, base: { groups: { cgroup01: { checked: false } } } })).status).toBe(200);
+    expect(await waitFor(() => events.some((e) => e.type === 'rebuild' && e.state === 'blocked'))).toBe(true);
+    expect(events.find((e) => e.state === 'blocked').message).toMatch(/[א-ת]/);
+
+    const res = await post('excel-import');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ failed: [], excelBlocked: undefined } as any);
+    const saved = JSON.parse(fs.readFileSync(path.join(dataRoot, 'manual-submissions', 'ex1', 'grade-edits.json'), 'utf8'));
+    expect(saved.groups.cgroup01.flags[C.BOX_NO_LIST.no]).toBeNull();
+    const hash = fs.readFileSync(path.join(path.dirname(file), GRADES_HASH_FILE), 'utf8').trim();
+    expect(hash).toBe(sha256(fs.readFileSync(file)));
+    const after = await (await fetch(`${server.url}/api/exercises/ex1/grades`)).json();
+    expect(after.excel.changes).toBeNull();
+  });
+
+  test('downloads', async () => {
+    const publish = await fetch(`${server.url}/api/exercises/ex1/publish.xlsx`);
+    expect(publish.status).toBe(200);
+    expect(publish.headers.get('content-disposition')).toContain('grades_publish_ex1.xlsx');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(await publish.arrayBuffer()) as unknown as ArrayBuffer);
+    expect(workbook.worksheets).toHaveLength(1);
+    const grades = await fetch(`${server.url}/api/exercises/ex1/grades.xlsx`);
+    expect(grades.status).toBe(200);
+    expect(grades.headers.get('content-disposition')).toContain('grades.xlsx');
   });
 });

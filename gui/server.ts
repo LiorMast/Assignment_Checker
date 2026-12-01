@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../grader/paths';
 import { buildClient } from './bundle';
+import { registerGradesApi } from './api/grades';
 import { registerJobsApi } from './api/jobs';
 import { registerOverviewApi } from './api/overview';
 import { EventHub, watchFiles } from './events';
 import { registerFileRoutes, serveFile } from './files';
 import { checkRequest, HttpError, Router, sendJson } from './http';
 import { JobRunner } from './jobs';
+import { Rebuilder } from './rebuild';
 
 /**
  * The control panel's server (`npm run gui`): the shell page, the client bundle, the JSON API and
@@ -92,10 +94,12 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   const hub = new EventHub();
   const ctx: AppContext = { dev, client: dev ? buildClient : async () => built!, hub };
   const runner = new JobRunner(hub);
+  const rebuilder = new Rebuilder(hub);
   const router = new Router();
   registerShellRoutes(router, ctx);
   registerOverviewApi(router, hub);
   registerJobsApi(router, runner);
+  registerGradesApi(router, hub, rebuilder);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);
 
@@ -113,6 +117,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
     url: `http://${displayHost(opts.host)}:${port}`,
     close: async () => {
       stopWatching();
+      rebuilder.close();
       // A running step is stopped with the server.
       await runner.close();
       await new Promise<void>((resolve, reject) => {
