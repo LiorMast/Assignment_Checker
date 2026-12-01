@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { exercises } from '../exercises/registry';
 import { printSummary, writeOutputs } from './output';
+import { busyMessage, tryLock } from './lock';
 import { resultsDir } from './paths';
 import { loadManifest } from './prepare';
 import type { StudentResult } from './types';
@@ -21,6 +22,19 @@ async function main(): Promise<number> {
     console.error(USAGE);
     return 1;
   }
+  const lock = tryLock(key, 'report');
+  if ('heldBy' in lock) {
+    console.error(busyMessage(key, lock.heldBy));
+    return 1;
+  }
+  try {
+    return await rewrite(key, exercise);
+  } finally {
+    lock.release();
+  }
+}
+
+async function rewrite(key: string, exercise: (typeof exercises)[string]): Promise<number> {
   const dir = resultsDir(key);
   const file = path.join(dir, 'results.json');
   if (!fs.existsSync(file)) {

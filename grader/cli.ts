@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { exercises } from '../exercises/registry';
 import { loadEdits } from './edits';
 import { findGroup } from './mail-parse';
+import { busyMessage, tryLock } from './lock';
 import { ROOT } from './paths';
 import { prepare } from './prepare';
 
@@ -31,6 +32,19 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  const lock = tryLock(exercise, 'grade');
+  if ('heldBy' in lock) {
+    console.error(busyMessage(exercise, lock.heldBy));
+    return 1;
+  }
+  try {
+    return await grade(exercise, student, rest, offlineAt >= 0);
+  } finally {
+    lock.release();
+  }
+}
+
+async function grade(exercise: string, student: string | undefined, rest: string[], offline: boolean): Promise<number> {
   // A broken edits file would only fail when the reports are written, after the whole run.
   loadEdits(exercise);
   const { submissions, warnings } = await prepare(exercise);
@@ -49,7 +63,7 @@ async function main(): Promise<number> {
   const run = spawnSync(process.execPath, [require.resolve('@playwright/test/cli'), 'test', `--project=${exercise}`, ...grep, ...rest], {
     cwd: ROOT,
     stdio: 'inherit',
-    env: { ...process.env, GRADER_EXERCISE: exercise, GRADER_PARTIAL: student ? '1' : '', ...(offlineAt >= 0 ? { GRADER_OFFLINE: '1' } : {}) },
+    env: { ...process.env, GRADER_EXERCISE: exercise, GRADER_PARTIAL: student ? '1' : '', ...(offline ? { GRADER_OFFLINE: '1' } : {}) },
   });
   // Every deduction is a failed test, so exit code 1 is the normal outcome of a grading run.
   return run.status === 0 || run.status === 1 ? 0 : (run.status ?? 1);

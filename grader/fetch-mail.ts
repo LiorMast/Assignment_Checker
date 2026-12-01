@@ -22,6 +22,7 @@ import { ROOT, groupsFile, manualDir, resultsDir, submissionsDir, unzippedDir } 
 import { extractSubmission, LINKS_FILE, manualFolderId, manualSubmissions, readLinksFile } from './prepare';
 import { loadCourseGroups } from './groups';
 import { loadExerciseRoster, ROSTER_FILE, type Roster } from './roster';
+import { busyMessage, tryLock } from './lock';
 import { SCHEDULE_FILE, exerciseNumber, loadSchedule, resolveExercise, type ScheduleEntry } from './schedule';
 import { writeSubmissionsReport, type UnclassifiedMail } from './submissions-report';
 import type { GroupRecord } from './types';
@@ -81,6 +82,19 @@ async function main(): Promise<number> {
     console.error(USAGE);
     return 1;
   }
+  const lock = tryLock(exercise, 'fetch');
+  if ('heldBy' in lock) {
+    console.error(busyMessage(exercise, lock.heldBy));
+    return 1;
+  }
+  try {
+    return await fetchMails(exercise, options);
+  } finally {
+    lock.release();
+  }
+}
+
+async function fetchMails(exercise: string, options: NonNullable<ReturnType<typeof parseOptions>>): Promise<number> {
   const number = exerciseNumber(exercise);
   const schedule = loadSchedule();
   const entry = schedule.find((e) => e.key === exercise);
