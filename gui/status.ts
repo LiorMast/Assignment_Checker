@@ -3,7 +3,7 @@ import path from 'node:path';
 import { exercises } from '../exercises/registry';
 import { applyEdits, loadEdits } from '../grader/edits';
 import { gradeOf } from '../grader/grade';
-import { groupsFile, manualDir, resultsDir } from '../grader/paths';
+import { groupsFile, manualDir, resultsDir, submissionsDir } from '../grader/paths';
 import { manualFolderId } from '../grader/prepare';
 import { ROSTER_JSON } from '../grader/roster';
 import { loadSchedule } from '../grader/schedule';
@@ -26,6 +26,8 @@ export interface ExerciseOverview {
   due: string;
   /** false: the exercise has no rubric yet (not in the registry). */
   hasGrader: boolean;
+  /** submissions/<ex>/.manual.json exists (the calibration step is offered). */
+  hasManual: boolean;
   submitted: number;
   graded: number;
   /** Results that need the grader's eye and are not marked checked. */
@@ -163,6 +165,7 @@ function exerciseOverviewUnsafe(key: string): ExerciseOverview {
     publish: entry ? day.format(entry.publish) : '',
     due: dueDay,
     hasGrader,
+    hasManual: fs.existsSync(path.join(submissionsDir(key), '.manual.json')),
     submitted: submittedIds.size,
     graded,
     review,
@@ -185,6 +188,7 @@ export function exerciseOverview(key: string): ExerciseOverview {
       publish: '',
       due: '',
       hasGrader: !!exercises[key],
+      hasManual: false,
       submitted: 0,
       graded: 0,
       review: 0,

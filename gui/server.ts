@@ -5,10 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../grader/paths';
 import { buildClient } from './bundle';
+import { registerJobsApi } from './api/jobs';
 import { registerOverviewApi } from './api/overview';
 import { EventHub, watchFiles } from './events';
 import { registerFileRoutes, serveFile } from './files';
 import { checkRequest, HttpError, Router, sendJson } from './http';
+import { JobRunner } from './jobs';
 
 /**
  * The control panel's server (`npm run gui`): the shell page, the client bundle, the JSON API and
@@ -89,9 +91,11 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   const built = dev ? undefined : await buildClient();
   const hub = new EventHub();
   const ctx: AppContext = { dev, client: dev ? buildClient : async () => built!, hub };
+  const runner = new JobRunner(hub);
   const router = new Router();
   registerShellRoutes(router, ctx);
   registerOverviewApi(router, hub);
+  registerJobsApi(router, runner);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);
 
@@ -107,14 +111,17 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://${displayHost(opts.host)}:${port}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        stopWatching();
+    close: async () => {
+      stopWatching();
+      // A running step is stopped with the server.
+      await runner.close();
+      await new Promise<void>((resolve, reject) => {
         hub.close();
         server.close((error) => (error ? reject(error) : resolve()));
         // Long-lived connections (keep-alive, event streams) would keep close() waiting.
         server.closeAllConnections();
-      }),
+      });
+    },
   };
 }
 
@@ -190,13 +197,18 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   let url: string;
+  let close: () => Promise<void>;
   try {
-    ({ url } = await startServer(options));
+    ({ url, close } = await startServer(options));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'EADDRINUSE') console.error(`Port ${options.port} is in use (is the GUI already running?). Pick another with --port or GUI_PORT.`);
     else console.error(error instanceof Error ? error.message : error);
     process.exit(1);
+  }
+  // Ctrl-C (or a kill) stops a running step with the server instead of leaving it behind.
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => void close().finally(() => process.exit(0)));
   }
   const port = Number(new URL(url).port);
   console.log(`GUI listening on ${url}`);

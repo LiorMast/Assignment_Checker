@@ -2,6 +2,11 @@ import { test, expect } from '@playwright/test';
 import { spawn, spawnSync, execFileSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { EventHub, type GuiEvent } from './events';
+import { HttpError } from './http';
+import { JobRunner, jobArgs } from './jobs';
+import { startTestServer } from './test-server';
+import { makeDataRoot } from './test-fixtures';
 
 // The test process must never lock or write under the real project root: every lock is taken by a
 // child process whose GRADER_DATA_ROOT is a temp folder.
@@ -77,5 +82,182 @@ test.describe('exercise lock', () => {
     const results = await Promise.all(runs);
     expect(results.filter((r) => r === 'won')).toHaveLength(1);
     expect(results.filter((r) => r === 'lost')).toHaveLength(5);
+  });
+});
+
+test.describe('job command lines', () => {
+  test('jobArgs builds the command lines', () => {
+    expect(jobArgs('grade', 'ex1', { group: '7', offline: true, workers: 4 }).args).toEqual(['ex1', '--group', 'cgroup07', '--offline', '--workers=4']);
+    expect(jobArgs('fetch', 'ex4', { since: '2026-12-03', noLabel: true }).args).toEqual(['ex4', '--since', '2026-12-03', '--no-label']);
+    expect(jobArgs('fetch', 'ex4', { deadline: '2026-12-16 23:30' }).args).toEqual(['ex4', '--deadline', '2026-12-16 23:30']);
+    expect(jobArgs('grade', 'ex1', { student: '123456789' }).args).toEqual(['ex1', '--student', '123456789']);
+    expect(jobArgs('report', 'ex3', {}).args).toEqual(['ex3']);
+    expect(jobArgs('calibrate', 'ex2', {}).args).toEqual(['ex2']);
+    const selftest = jobArgs('selftest', undefined, {});
+    expect(selftest.script).toContain('playwright');
+    expect(selftest.args).toEqual(['test', '--project=selftest']);
+  });
+
+  test('jobArgs rejects anything off the allowlist', () => {
+    const status = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (error) {
+        return error instanceof HttpError ? error.status : `other: ${error}`;
+      }
+      return 'no error';
+    };
+    expect(status(() => jobArgs('format' as never, 'ex1', {}))).toBe(400);
+    expect(status(() => jobArgs('grade', 'ex4', {}))).toBe(400); // no grader yet
+    expect(status(() => jobArgs('grade', 'ex1', { group: 'x;rm' }))).toBe(400);
+    expect(status(() => jobArgs('grade', 'ex1', { group: 'cgroup12 --x' }))).toBe(400);
+    expect(status(() => jobArgs('grade', 'ex1', { workers: 99 }))).toBe(400);
+    expect(status(() => jobArgs('grade', 'ex1', { workers: 1.5 }))).toBe(400);
+    expect(status(() => jobArgs('grade', 'ex1', { student: '12' }))).toBe(400);
+    expect(status(() => jobArgs('grade', 'ex1', { group: '7', student: '123456789' }))).toBe(400);
+    expect(status(() => jobArgs('fetch', 'ex1', { since: '2026-13-40' }))).toBe(400);
+    expect(status(() => jobArgs('fetch', 'ex1', { deadline: '2026-11-04 25:00' }))).toBe(400);
+    expect(status(() => jobArgs('fetch', 'ex99', {}))).toBe(400); // not in the schedule
+    expect(status(() => jobArgs('report', '../ex1', {}))).toBe(400);
+    expect(status(() => jobArgs('report', undefined, {}))).toBe(400);
+  });
+});
+
+test.describe('job runner', () => {
+  const ticker = () => ({ file: process.execPath, args: ['-e', "let i=0;setInterval(()=>console.log('line '+i++),50)"] });
+  const waitFor = async (cond: () => boolean, what: string) => {
+    const until = Date.now() + 15_000;
+    while (!cond()) {
+      if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+
+  test('a job streams its lines and can be stopped', async ({}, testInfo) => {
+    const hub = new EventHub();
+    const events: GuiEvent[] = [];
+    hub.broadcast = (e) => void events.push(e);
+    const logs = testInfo.outputPath('logs');
+    const runner = new JobRunner(hub, ticker, { logsDir: () => logs });
+    const job = runner.start('selftest', undefined, {});
+    try {
+      expect(job.status).toBe('running');
+      await waitFor(() => runner.get(job.id).lines.length >= 3, 'three lines');
+      const pid = (runner as unknown as { jobs: { child: { pid: number } }[] }).jobs[0].child.pid;
+      runner.stop(job.id);
+      await runner.close();
+      const done = runner.get(job.id);
+      expect(done.status).toBe('stopped');
+      expect(done.lines.slice(0, 3)).toEqual(['line 0', 'line 1', 'line 2']);
+      expect(() => process.kill(-pid, 0)).toThrow();
+      expect(events.filter((e) => e.type === 'job-line').length).toBeGreaterThanOrEqual(3);
+      expect(events.filter((e) => e.type === 'job').map((e) => (e as { job: { status: string } }).job.status)).toEqual(['running', 'stopped']);
+      // The output also went to a log file under the injected folder.
+      const files = fs.readdirSync(logs);
+      expect(files).toHaveLength(1);
+      expect(files[0]).toMatch(/^\d{8}-\d{6}-selftest\.log$/);
+      expect(fs.readFileSync(path.join(logs, files[0]), 'utf8')).toContain('line 2');
+    } finally {
+      await runner.close();
+    }
+  });
+
+  test('a finished job reports its exit code', async ({}, testInfo) => {
+    const ok = new JobRunner(new EventHub(), () => ({ file: process.execPath, args: ['-e', "console.log('hi')"] }), { logsDir: () => testInfo.outputPath('logs') });
+    const a = ok.start('selftest', undefined, {});
+    await waitFor(() => ok.get(a.id).status !== 'running', 'the job to end');
+    expect(ok.get(a.id)).toMatchObject({ status: 'done', exitCode: 0, lines: ['hi'] });
+    const failing = new JobRunner(new EventHub(), () => ({ file: process.execPath, args: ['-e', 'process.exit(3)'] }), { logsDir: () => testInfo.outputPath('logs') });
+    const b = failing.start('selftest', undefined, {});
+    await waitFor(() => failing.get(b.id).status !== 'running', 'the job to end');
+    expect(failing.get(b.id)).toMatchObject({ status: 'failed', exitCode: 3 });
+  });
+
+  test('only one job at a time', async ({}, testInfo) => {
+    const runner = new JobRunner(new EventHub(), ticker, { logsDir: () => testInfo.outputPath('logs') });
+    try {
+      runner.start('selftest', undefined, {});
+      let status: number | undefined;
+      try {
+        runner.start('selftest', undefined, {});
+      } catch (error) {
+        status = (error as HttpError).status;
+      }
+      expect(status).toBe(409);
+      expect(runner.list()).toHaveLength(1);
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+test.describe('jobs API', () => {
+  test('a locked exercise refuses a job', async ({}, testInfo) => {
+    const root = makeDataRoot(testInfo.outputPath('data'));
+    const holder = await holdLock(root, 'ex1');
+    const server = await startTestServer(root);
+    try {
+      const res = await fetch(`${server.url}/api/jobs`, {
+        method: 'POST',
+        headers: { 'X-Grader': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'report', exercise: 'ex1' }),
+      });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toContain('is busy');
+      const bad = await fetch(`${server.url}/api/jobs`, {
+        method: 'POST',
+        headers: { 'X-Grader': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'grade', exercise: 'ex1', options: { workers: 99 } }),
+      });
+      expect(bad.status).toBe(400);
+    } finally {
+      await server.stop();
+      holder.kill();
+    }
+  });
+});
+
+test.describe('steps tab', () => {
+  test('shows the step forms and runs a report with a live log', async ({ page }, testInfo) => {
+    const root = makeDataRoot(testInfo.outputPath('data'));
+    const server = await startTestServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    try {
+      await page.goto(`${server.url}/#/ex/ex1/steps`);
+      const fetchCard = page.locator('[data-step=fetch]');
+      await expect(fetchCard.getByLabel('מתאריך')).toHaveValue('2026-10-29');
+      await expect(fetchCard.getByLabel('מועד הגשה')).toHaveValue('2026-11-05');
+      await expect(fetchCard.getByLabel('בלי תוויות ב-Gmail')).not.toBeChecked();
+      const gradeCard = page.locator('[data-step=grade]');
+      for (const label of ['רק קבוצה', 'רק סטודנט', 'בלי בדיקה מקוונת', 'מספר תהליכים']) await expect(gradeCard.getByLabel(label)).toBeVisible();
+      await expect(page.locator('[data-step=calibrate]')).toHaveCount(0);
+      // ex4 has no grader: only the fetch step.
+      await page.goto(`${server.url}/#/ex/ex4/steps`);
+      await expect(page.locator('[data-step]')).toHaveCount(1);
+
+      await page.goto(`${server.url}/#/ex/ex1/steps`);
+      const report = page.locator('[data-step=report]');
+      await report.getByRole('button', { name: 'התחלה' }).click();
+      await expect(report.locator('.job-status')).toHaveText('הסתיים', { timeout: 60_000 });
+      await expect(report.locator('.job-log')).not.toBeEmpty();
+      await expect(page.locator('#job-indicator')).toBeEmpty();
+      expect(errors).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test('calibrate appears when .manual.json exists', async ({ page }, testInfo) => {
+    const root = makeDataRoot(testInfo.outputPath('data'));
+    fs.mkdirSync(path.join(root, 'submissions', 'ex1'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'submissions', 'ex1', '.manual.json'), '{}');
+    const server = await startTestServer(root);
+    try {
+      await page.goto(`${server.url}/#/ex/ex1/steps`);
+      await expect(page.locator('[data-step=calibrate]')).toBeVisible();
+    } finally {
+      await server.stop();
+    }
   });
 });

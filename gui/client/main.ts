@@ -3,6 +3,8 @@
  * hash router over the page table below. Pages live in gui/client/pages/ and are added to ROUTES.
  */
 import { $, el } from './dom';
+import { startJobIndicator } from './job-indicator';
+import { exercisePage as renderExercise } from './pages/exercise';
 import { semesterPage } from './pages/semester';
 
 /** Renders a page into its own `main` element; may return a cleanup that runs when the route changes. */
@@ -14,13 +16,6 @@ const NAV: { section: Section; label: string; href: string }[] = [
   { section: 'semester', label: 'סמסטר', href: '#/' },
   { section: 'groups', label: 'קבוצות', href: '#/groups' },
   { section: 'settings', label: 'הגדרות', href: '#/settings' },
-];
-
-const EXERCISE_TABS = [
-  { key: 'steps', label: 'שלבים' },
-  { key: 'grades', label: 'ציונים' },
-  { key: 'submissions', label: 'הגשות' },
-  { key: 'reports', label: 'דוחות' },
 ];
 
 const APP_NAME = 'לוח בקרה';
@@ -41,20 +36,8 @@ const notFound: Page = (main) => {
 };
 
 const exercisePage: Page = (main, { ex, tab, group }) => {
-  const current = EXERCISE_TABS.find((t) => t.key === tab);
-  if (!current) return notFound(main, {});
-  setTitle(`${ex} · ${current.label}`);
-  main.append(
-    el('h1', {}, ex),
-    el(
-      'div',
-      { class: 'tabs', role: 'tablist', 'aria-label': `תרגיל ${ex}` },
-      EXERCISE_TABS.map((t) =>
-        el('a', { class: 'tab', role: 'tab', href: `#/ex/${encodeURIComponent(ex)}/${t.key}`, 'aria-selected': String(t.key === tab) }, t.label),
-      ),
-    ),
-    el('section', { role: 'tabpanel', class: 'placeholder' }, group ? `${current.label}: ${group}` : `${current.label}: בקרוב`),
-  );
+  const result = renderExercise(main, ex, tab, group);
+  return result === false ? notFound(main, {}) : result;
 };
 
 interface Route {
@@ -138,4 +121,5 @@ function showError(main: HTMLElement, error: unknown): void {
 
 document.body.append(topBar(), el('main', { id: 'main', class: 'wrap' }));
 window.addEventListener('hashchange', render);
+startJobIndicator();
 render();

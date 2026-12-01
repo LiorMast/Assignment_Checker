@@ -347,3 +347,20 @@ main > h1:first-child { margin-bottom: 16px; }
 .card .btn { align-self: flex-start; text-decoration: none; }
 .card .note { margin: 0; color: var(--warn); font-size: 14px; }
 .hints { margin: 0; padding-inline-start: 18px; color: var(--warn); font-size: 14px; }
+
+/* Steps tab */
+.step .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.opt { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+.opt:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 8px; }
+.step .actions { min-height: 34px; }
+.job-status { font-size: 14px; color: var(--muted); }
+.job-status.done { color: var(--good); }
+.job-status.failed { color: var(--bad); }
+.job-status.stopped { color: var(--warn); }
+.job-log {
+  direction: ltr; text-align: left; unicode-bidi: plaintext; margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto;
+  background: var(--sunken); border: 1px solid var(--line); border-radius: 9px;
+  font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.job-log[hidden], .step [hidden] { display: none; }
+.cards:has(.step) { grid-template-columns: 1fr; }
