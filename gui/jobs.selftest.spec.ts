@@ -58,4 +58,24 @@ test.describe('exercise lock', () => {
       holder.kill();
     }
   });
+
+  test('racing processes against a stale lock: exactly one wins', async ({}, testInfo) => {
+    const root = path.join(testInfo.outputPath(), 'data');
+    fs.mkdirSync(path.join(root, 'results', 'ex1'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'results', 'ex1', '.lock'), JSON.stringify({ pid: 999999, kind: 'grade', at: new Date().toISOString() }));
+    // Each child waits for the start time, tries once, and keeps a won lock for a while.
+    const start = Date.now() + 3000;
+    const code = `const { tryLock } = require('${LOCK_MODULE}'); setTimeout(() => { const l = tryLock('ex1', 'race'); console.log('heldBy' in l ? 'lost' : 'won'); setTimeout(() => {}, 1500); }, ${start} - Date.now());`;
+    const runs = Array.from({ length: 6 }, () =>
+      new Promise<string>((resolve) => {
+        const child = spawn(process.execPath, [TSX, '-e', code], { env: envFor(root), stdio: ['ignore', 'pipe', 'inherit'] });
+        let out = '';
+        child.stdout!.on('data', (d) => (out += d));
+        child.on('exit', () => resolve(out.replace(/\x1b\[[0-9;]*m/g, '').trim()));
+      }),
+    );
+    const results = await Promise.all(runs);
+    expect(results.filter((r) => r === 'won')).toHaveLength(1);
+    expect(results.filter((r) => r === 'lost')).toHaveLength(5);
+  });
 });

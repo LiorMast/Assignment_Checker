@@ -35,15 +35,55 @@ export function lockedBy(exercise: string): LockInfo | undefined {
   return info && alive(info.pid) ? info : undefined;
 }
 
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Removes the lock when it is stale; the check and the delete happen under a guard folder, so two
+ *  processes can't both take over (the second would delete the first one's live lock). */
+function removeIfStale(file: string): boolean {
+  const guard = `${file}.takeover`;
+  try {
+    fs.mkdirSync(guard);
+  } catch {
+    // A guard left by a crashed process (older than 10 s) is removed.
+    try {
+      if (Date.now() - fs.statSync(guard).mtimeMs > 10_000) fs.rmSync(guard, { recursive: true, force: true });
+    } catch {}
+    return false;
+  }
+  try {
+    const holder = readLock(file);
+    if (holder && (holder.pid === process.pid || !alive(holder.pid))) fs.rmSync(file, { force: true });
+    else if (!holder) {
+      // Unreadable: only a lock that has been that way for a while is garbage.
+      try {
+        if (Date.now() - fs.statSync(file).mtimeMs > 2000) fs.rmSync(file, { force: true });
+      } catch {}
+    }
+    return true;
+  } finally {
+    fs.rmSync(guard, { recursive: true, force: true });
+  }
+}
+
 export function tryLock(exercise: string, kind: string): { release(): void } | { heldBy: LockInfo } {
   const file = lockFile(exercise);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = fs.openSync(file, 'wx');
-      const info: LockInfo = { pid: process.pid, kind, at: new Date().toISOString() };
-      fs.writeSync(fd, JSON.stringify(info));
-      fs.closeSync(fd);
+  const info: LockInfo = { pid: process.pid, kind, at: new Date().toISOString() };
+  // The content is written to a private file first and hard-linked into place: the lock appears
+  // complete, and linking fails when one exists.
+  const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  fs.writeFileSync(temp, JSON.stringify(info));
+  try {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try {
+        fs.linkSync(temp, file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        const holder = readLock(file);
+        if (holder && holder.pid !== process.pid && alive(holder.pid)) return { heldBy: holder };
+        if (!removeIfStale(file)) sleep(20);
+        continue;
+      }
       let released = false;
       const release = () => {
         if (released) return;
@@ -54,14 +94,11 @@ export function tryLock(exercise: string, kind: string): { release(): void } | {
       };
       process.on('exit', release);
       return { release };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const holder = readLock(file);
-      if (holder && holder.pid !== process.pid && alive(holder.pid)) return { heldBy: holder };
-      fs.rmSync(file, { force: true });
     }
+    return { heldBy: readLock(file) ?? { pid: 0, kind: 'unknown', at: '' } };
+  } finally {
+    fs.rmSync(temp, { force: true });
   }
-  return { heldBy: readLock(file) ?? { pid: 0, kind: 'unknown', at: '' } };
 }
 
 export function busyMessage(exercise: string, info: LockInfo): string {
