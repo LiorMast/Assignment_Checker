@@ -96,4 +96,14 @@ test.describe('excel import', () => {
     expect(edits.groups!.cgroup01.flags).toEqual({});
     expect(before.groups.cgroup01.flags[no('BOX_NO_LIST')]).toBeNull();
   });
+
+  test('a grade typed for an ungraded group counts even when it equals the computed grade', async () => {
+    const results = ex1Results();
+    const computed = 100 - C.NO_RTL.points;
+    const file = await workbookFile('ungraded.xlsx', (sheet) => setCell(sheet, 'cgroup02', 2, computed));
+    const changes = await readExcelChanges(file, ex, results);
+    expect(changes.groups).toEqual([{ name: 'cgroup02', removed: [], added: [], grade: computed }]);
+    const applied = applyEdits(results, ex.comments, excelChangesToEdits(changes, undefined, results));
+    expect(gradeOf(applied.results.find((r) => r.group === 'cgroup02')!)).toBe(computed);
+  });
 });

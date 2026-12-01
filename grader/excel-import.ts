@@ -141,7 +141,7 @@ export async function readExcelChanges(file: string, exercise: ExerciseInfo, aut
     // The grade those changes give; a typed grade is one that differs from both it and the current grade.
     const flags = [...r.flags.filter((f) => !removed.includes(f.no)), ...added.map((n) => ({ points: table.get(n)!.points }))];
     const computed = Math.max(0, 100 - flags.reduce((sum, f) => sum + f.points, 0));
-    if (sheetRow.grade !== undefined && sheetRow.grade !== computed && (!r.graded || sheetRow.grade !== gradeOf(r))) {
+    if (sheetRow.grade !== undefined && (!r.graded || (sheetRow.grade !== computed && sheetRow.grade !== gradeOf(r)))) {
       if (sheetRow.grade >= 0 && sheetRow.grade <= 100) change.grade = sheetRow.grade;
       else warnings.push(`${name}: הציון ${sheetRow.grade} מחוץ לטווח 0–100 – דולג`);
     }
