@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["grader", "exercises", "playwright.config.ts"]
+  "include": ["grader", "exercises", "gui", "playwright.config.ts"]
 }

@@ -3,16 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ExerciseInfo } from '../exercises/registry';
 import { pointsLabel, type Comment } from './comments';
+import { gradeOf, feedbackText } from './grade';
 import { applyEdits, loadEdits, type AppliedEdits, type GradeEdits } from './edits';
 import { loadExerciseRoster, ROSTER_FILE, type Roster } from './roster';
 import type { StudentResult } from './types';
 
-/** 100 minus the deductions (or the grader's hand grade); undefined when the submission could not be graded. */
-export function gradeOf(result: StudentResult): number | undefined {
-  if (!result.graded) return undefined;
-  if (result.manualGrade !== undefined) return result.manualGrade;
-  return Math.max(0, 100 - result.flags.reduce((sum, f) => sum + f.points, 0));
-}
+export { gradeOf };
 
 /**
  * Writes results.json (the automatic results, as graded) and, with the grader's hand edits
@@ -224,20 +220,7 @@ async function writeVisibleSheets(file: string, exercise: ExerciseInfo, results:
 
 /** Feedback text for the student. Manual-review reasons are for the grader and are left out. */
 function feedback(exercise: ExerciseInfo, r: StudentResult): string {
-  const grade = gradeOf(r);
-  const who = r.group ? [`קבוצה: ${r.group}`, `ת"ז: ${r.students?.join(', ') || '–'}`] : [`ת"ז: ${r.id}`];
-  const lines = [exercise.title, ...who, `ציון: ${grade ?? 'ייקבע לאחר בדיקה ידנית'}`, ''];
-  if (r.flags.length) {
-    lines.push('הערות:');
-    for (const f of r.flags) {
-      const points = f.points ? `הורדה של ${f.points} נק'` : f.text.includes('לא ירדו נקודות') ? '' : 'ללא הורדת נקודות';
-      lines.push(`• (${f.no}) ${f.text}${points ? ` – ${points}` : ''}`);
-      if (f.detail) lines.push(`    פירוט: ${f.detail}`);
-    }
-  } else if (grade !== undefined) {
-    lines.push('לא נמצאו הערות – כל הכבוד!');
-  }
-  return `${lines.join('\n').trimEnd()}\n`;
+  return feedbackText(exercise.title, r);
 }
 
 export const escapeHtml = (text: string) =>

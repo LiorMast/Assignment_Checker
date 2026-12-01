@@ -3,6 +3,7 @@ node_modules/
 exercise 2/exercise 2 last year grades.xlsx
 exercise 3/last_year_grades_ex3.xlsx
 groups.xlsx
+roster.json
 submissions/
 manual-submissions/*
 !manual-submissions/README.md

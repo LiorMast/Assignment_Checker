@@ -25,6 +25,6 @@ export default defineConfig({
     { name: 'ex1', testMatch: 'ex1/grade.spec.ts' },
     { name: 'ex2', testMatch: 'ex2/grade.spec.ts' },
     { name: 'ex3', testMatch: 'ex3/grade.spec.ts' },
-    { name: 'selftest', testMatch: '**/selftest.spec.ts' },
+    { name: 'selftest', testDir: '.', testMatch: /(exercises\/[^/]+\/selftest|gui\/[^/]+\.selftest)\.spec\.ts$/ },
   ],
 });
