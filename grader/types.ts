@@ -69,6 +69,8 @@ export interface StudentResult {
   edited?: boolean;
   /** The grader marked this submission as checked (grade-edits.json). */
   checked?: boolean;
+  /** The view link from the submission mail (or links.txt), shown in grades-viewer.html. */
+  viewUrl?: string;
 }
 
 /** One group's submission as collected by `npm run fetch` (submissions/<exercise>/.groups.json). */

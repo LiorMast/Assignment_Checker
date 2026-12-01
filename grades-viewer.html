@@ -124,7 +124,13 @@
   .item-head { display: flex; align-items: stretch; }
   .item-head:hover { background: var(--sunken); }
   .item-head .head { flex: 1; min-width: 0; padding-inline-start: 4px; }
-  .head:focus-visible, .check:focus-visible { outline-offset: -2px; }
+  .head:focus-visible, .check:focus-visible, .view-link:focus-visible { outline-offset: -2px; }
+  .view-link {
+    flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; width: 64px;
+    color: var(--muted); font-size: 13px; text-decoration: none;
+  }
+  a.view-link:hover { color: var(--accent); background: var(--accent-soft); }
+  .view-link svg { width: 15px; height: 15px; }
   .check {
     flex: none; display: grid; place-items: center; width: 46px; padding: 0; padding-inline-start: 8px;
     border: 0; background: none; cursor: pointer; color: var(--on-accent);
@@ -187,6 +193,14 @@
     background: var(--sunken); color: var(--muted);
   }
   .text { min-width: 0; overflow-wrap: anywhere; padding-top: 2px; }
+  .ctext {
+    all: unset; cursor: pointer; border-radius: 4px; text-decoration: underline dotted transparent; text-underline-offset: 3px;
+  }
+  .ctext:hover { text-decoration-color: var(--muted); }
+  .ctext:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ctext .pen { width: 13px; height: 13px; vertical-align: -1px; margin-inline-start: 4px; color: var(--muted); opacity: 0; }
+  .ctext:hover .pen, .ctext:focus-visible .pen { opacity: 1; }
+  .pool tr.focus td { background: var(--accent-soft); }
   .text .mark { font-size: 12px; font-weight: 600; color: var(--edit); margin-inline-start: 6px; white-space: nowrap; }
   .detail {
     display: block; width: 100%; margin-top: 4px; padding: 3px 8px; border: 1px solid transparent; border-radius: 6px;
@@ -285,6 +299,8 @@
   @media (max-width: 600px) {
     .head { grid-template-columns: 1fr auto; row-gap: 4px; }
     .check { width: 38px; padding-inline-start: 6px; }
+    .view-link { width: 36px; }
+    .view-link .label { display: none; }
     .brief { grid-column: 1; grid-row: 2; text-align: start; }
     .end { grid-column: 2; grid-row: 1 / span 2; }
     .flag { grid-template-columns: 36px 1fr auto; gap: 8px; padding-inline-start: 8px; }
@@ -906,7 +922,7 @@ function buildView() {
       needsReview: !r.graded || r.review.length > 0,
       edited: !!r.edited,
       checked: !!r.checked,
-      haystack: [name, ...students, ...r.flags.flatMap((f) => [f.text, f.detail ?? '']), ...r.review].join('\n').toLowerCase(),
+      haystack: [name, ...students, r.viewUrl ?? '', ...r.flags.flatMap((f) => [f.text, f.detail ?? '']), ...r.review].join('\n').toLowerCase(),
     };
   });
   const uses = new Map();
@@ -937,6 +953,7 @@ const fmt = (n) => String(Math.round(n * 100) / 100);
 
 const ICONS = {
   chevron: 'M5 7.5l5 5 5-5',
+  external: 'M11 3h6v6M17 3l-8 8M14 12v4H4V6h4',
   x: 'M5 5l10 10M15 5L5 15',
   trash: 'M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10',
   undo: 'M8 5L4 9l4 4M4 9h8a4 4 0 010 8h-2',
@@ -944,6 +961,7 @@ const ICONS = {
   reset: 'M4 10a6 6 0 106-6H7M7 1L4 4l3 3',
   copy: 'M7 7h9v9H7zM4 13V4h9',
   plus: 'M10 4v12M4 10h12',
+  pen: 'M13 3l4 4-9 9H4v-4zM11 5l4 4',
   check: 'M4 10l4 4 8-8',
   download: 'M10 3v10M6 9l4 4 4-4M4 16h12',
 };
@@ -1101,8 +1119,13 @@ function groupItem(g, index) {
     title: g.checked ? 'ביטול הסימון "נבדק"' : 'סימון כנבדק', 'aria-label': `${g.name}: נבדק`,
     onclick: () => ops.setChecked(g.name, !g.checked),
   }, el('span', { class: 'box' }, icon('check')));
+  // The mail's view link (outside the head: a link can't sit inside a button). Only web links, from a file that may have been edited.
+  const url = /^https?:\/\//i.test(g.r.viewUrl ?? '') ? g.r.viewUrl : null;
+  const view = url
+    ? el('a', { class: 'view-link', href: url, target: '_blank', rel: 'noopener noreferrer', title: `צפייה באתר: ${url}`, 'aria-label': `${g.name}: צפייה באתר`, 'data-k': 'view' }, icon('external'), el('span', { class: 'label' }, 'אתר'))
+    : el('span', { class: 'view-link', title: 'אין לינק לצפייה במייל ההגשה' });
   const item = el('div', { class: `item ${open ? 'open' : ''} ${g.checked ? 'checked' : ''}`, 'data-index': String(index) },
-    el('div', { class: 'item-head' }, check, head),
+    el('div', { class: 'item-head' }, check, head, view),
     el('div', { class: 'panel', id: panelId, role: 'region', 'aria-label': `הערות של ${g.name}` }, inner));
   head.addEventListener('click', () => setOpen(state.openName === g.name ? null : g.name));
   return item;
@@ -1220,7 +1243,9 @@ function flagRow(g, f) {
   if (comment?.perUnit && comment.points) marks.push(`${fmt(comment.points)} לכל פריט${comment.max !== undefined ? `, עד ${fmt(comment.max)}` : ''}`);
   return el('li', { class: `flag ${f.points ? '' : 'note'} ${changed ? 'changed' : ''}` },
     num(f.no, 'no'),
-    el('div', { class: 'text' }, el('span', {}, f.text), marks.map((m) => el('span', { class: 'mark' }, m)), detail),
+    el('div', { class: 'text' },
+      el('button', { class: 'ctext', type: 'button', title: 'עריכת ההערה בטבלת ההערות (לכל הקבוצות)', 'data-k': `ce-${f.no}`, onclick: () => editComment(f.no) }, f.text, icon('pen', 'pen')),
+      marks.map((m) => el('span', { class: 'mark' }, m)), detail),
     el('label', { class: 'pts-field' }, '−', points),
     el('button', { class: 'icon-btn danger', type: 'button', title: 'הסרת ההערה', 'aria-label': `הסרת הערה ${f.no}`, 'data-k': `toggle-${f.no}`, onclick: () => ops.remove(g.name, f.no) }, icon('trash')));
 }
@@ -1374,7 +1399,9 @@ function renderPool() {
   const rows = state.view.comments.filter((c) => {
     if (onlyUsed && !state.view.uses.get(c.no)) return false;
     if (!q) return true;
-    return /^#?\d+$/.test(q) ? String(c.no).startsWith(q.replace('#', '')) : c.text.toLowerCase().includes(q);
+    // "#12" is exactly comment 12, "12" every number that starts with it.
+    if (/^#\s*\d+$/.test(q)) return c.no === Number(q.replace(/[#\s]/g, ''));
+    return /^\d+$/.test(q) ? String(c.no).startsWith(q) : c.text.toLowerCase().includes(q);
   }).sort(compare).map((c) => {
     const base = baseByNo.get(c.no);
     const edit = state.edits.comments?.[c.no];
@@ -1402,7 +1429,7 @@ function renderPool() {
       edit?.text !== undefined ? `במקור: ${base.text}` : null,
       edit?.points !== undefined ? `הורדה במקור: ${fmt(base.points)}` : null,
     ].filter(Boolean).join(' · ') : '';
-    return el('tr', { class: changed ? 'changed' : '' },
+    return el('tr', { class: `${changed ? 'changed' : ''} ${state.poolFocus === c.no ? 'focus' : ''}` },
       el('td', { class: 'c-no num' }, String(c.no)),
       el('td', {}, text, original ? el('span', { class: 'orig' }, original) : null, !base ? el('span', { class: 'orig' }, 'נוספה ידנית') : null),
       el('td', {}, points),
@@ -1418,6 +1445,18 @@ function renderPool() {
   });
   const body = el('tbody', { id: 'pool-rows' }, rows.length ? rows : el('tr', {}, el('td', { colspan: '5', class: 'empty' }, 'אין הערות שמתאימות לחיפוש.')));
   swap($('pool-rows'), body);
+}
+
+/** Opens the comments table on one comment, to change its text or points for every group. */
+function editComment(no) {
+  $('pool-search').value = `#${no}`;
+  $('pool-used').checked = false;
+  state.poolFocus = no;
+  renderPool();
+  if (!poolDialog.open) poolDialog.showModal();
+  const text = document.querySelector(`#pool-rows [data-k="ct-${no}"]`);
+  text?.focus();
+  text?.select();
 }
 
 function showComment(no) {
@@ -1933,6 +1972,11 @@ $('download').addEventListener('click', download);
 $('download-publish').addEventListener('click', downloadPublish);
 $('open-pool').addEventListener('click', () => { renderPool(); poolDialog.showModal(); $('pool-search').focus(); });
 $('pool-close').addEventListener('click', () => poolDialog.close());
+// Opened on one comment: the next opening shows the whole table again.
+poolDialog.addEventListener('close', () => {
+  if (state.poolFocus !== undefined) $('pool-search').value = '';
+  state.poolFocus = undefined;
+});
 poolDialog.addEventListener('click', (e) => { if (e.target === poolDialog) poolDialog.close(); });
 $('pool-search').addEventListener('input', renderPool);
 $('pool-used').addEventListener('change', renderPool);

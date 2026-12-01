@@ -3,6 +3,7 @@ import path from 'node:path';
 import { exercises } from '../exercises/registry';
 import { printSummary, writeOutputs } from './output';
 import { resultsDir } from './paths';
+import { loadManifest } from './prepare';
 import type { StudentResult } from './types';
 
 const USAGE = `Usage: npm run report -- <exercise>
@@ -27,6 +28,9 @@ async function main(): Promise<number> {
     return 1;
   }
   const results = JSON.parse(fs.readFileSync(file, 'utf8')) as StudentResult[];
+  // Results graded before the view link was kept: take it from the manifest.
+  const links = new Map(loadManifest(key).map((s) => [s.id, s.mail?.viewUrl]));
+  for (const r of results) r.viewUrl ??= links.get(r.id);
   printSummary(dir, await writeOutputs(dir, exercise, results));
   return 0;
 }

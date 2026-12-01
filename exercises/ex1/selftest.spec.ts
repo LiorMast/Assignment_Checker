@@ -387,7 +387,7 @@ test.describe('hand edits (grade-edits.json)', () => {
   const flag = (key: keyof typeof C, points?: number, detail?: string) =>
     ({ key, no: C[key].no, text: C[key].text, points: points ?? C[key].points, ...(detail ? { detail } : {}) }) as StudentResult['flags'][number];
   const results: StudentResult[] = [
-    { id: '111111118', group: 'cgroup01', students: ['111111118', '222222226'], graded: true, flags: [flag('NO_HEADER'), flag('BOX_NO_LIST', 3, 'קופסת CSS'), flag('FEW_BOXES', 6, 'חסרות 2')], review: [] },
+    { id: '111111118', group: 'cgroup01', students: ['111111118', '222222226'], graded: true, flags: [flag('NO_HEADER'), flag('BOX_NO_LIST', 3, 'קופסת CSS'), flag('FEW_BOXES', 6, 'חסרות 2')], review: [], viewUrl: 'https://proj.ruppin.ac.il/cgroup01/test2/tar1/index.html' },
     { id: 'cgroup02', group: 'cgroup02', students: ['333333334'], graded: false, flags: [flag('NO_RTL')], review: ['הבדיקה האוטומטית לא הושלמה: timeout'] },
     { id: '444444442', graded: true, flags: [], review: ['נראה כמו פתרון של השנה שעברה'] },
   ];
@@ -450,6 +450,11 @@ test.describe('hand edits (grade-edits.json)', () => {
       await field(name, k).press('Tab');
     };
 
+    // The mail's view link is in the row's header; a result without one has none.
+    await expect(field('cgroup01', 'view')).toHaveAttribute('href', results[0].viewUrl!);
+    await expect(field('cgroup01', 'view')).toHaveAttribute('target', '_blank');
+    await expect(field('cgroup02', 'view')).toHaveCount(0);
+
     await item('cgroup01').locator('.head').click();
     await change('cgroup01', `pts-${no('NO_HEADER')}`, '4');
     await change('cgroup01', `detail-${no('FEW_BOXES')}`, 'חסרה 1');
@@ -457,6 +462,14 @@ test.describe('hand edits (grade-edits.json)', () => {
     await field('cgroup01', 'add').fill(String(no('NO_RTL')));
     await field('cgroup01', 'add').press('Enter');
     await expect(field('cgroup01', `pts-${no('NO_RTL')}`)).toBeVisible();
+    // Clicking a comment's text in a group opens the comments table on that comment alone: the edit applies to everyone.
+    await field('cgroup01', `ce-${no('NO_RTL')}`).click();
+    await expect(page.locator('#pool-rows tr')).toHaveCount(1);
+    await expect(page.locator(`#pool [data-k="ct-${no('NO_RTL')}"]`)).toBeFocused();
+    await page.locator(`#pool [data-k="ct-${no('NO_RTL')}"]`).fill('נוסח חדש');
+    await page.locator(`#pool [data-k="ct-${no('NO_RTL')}"]`).press('Tab');
+    await page.click('#pool-close');
+    await expect(item('cgroup01').getByText('נוסח חדש')).toBeVisible();
 
     // Only one row is open at a time; "checked and next" opens the next unchecked group.
     await field('cgroup01', 'check-next').click();
@@ -481,8 +494,6 @@ test.describe('hand edits (grade-edits.json)', () => {
     await page.click('#pool-add button[type=submit]');
     await page.locator(`#pool [data-k="cp-${no('NO_HEADER')}"]`).fill('6');
     await page.locator(`#pool [data-k="cp-${no('NO_HEADER')}"]`).press('Tab');
-    await page.locator(`#pool [data-k="ct-${no('NO_RTL')}"]`).fill('נוסח חדש');
-    await page.locator(`#pool [data-k="ct-${no('NO_RTL')}"]`).press('Tab');
     // Sorting the comments table: by number descending puts the new comment (201) first; by use, a used one.
     await page.click('#pool th[data-sort=no] button');
     await expect(page.locator('#pool-rows .c-no').first()).toHaveText('201');

@@ -68,7 +68,9 @@ export default class GradeReporter implements Reporter {
     // Group submissions: the grade goes to every student of the group in grades.xlsx.
     for (const s of loadManifest(this.exercise)) {
       const r = merged.get(s.id);
-      if (!r || !s.group) continue;
+      if (!r) continue;
+      if (s.mail?.viewUrl) r.viewUrl = s.mail.viewUrl;
+      if (!s.group) continue;
       Object.assign(r, { group: s.group, students: s.students ?? [] });
       if (!r.students!.length && !r.review.includes(NO_IDS)) r.review.push(NO_IDS);
     }
