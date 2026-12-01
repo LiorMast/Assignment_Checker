@@ -6,7 +6,9 @@ import { exercises } from '../exercises/registry';
 import { applyEdits } from '../grader/apply-edits';
 import { excelChangesToEdits, isEmptyChanges, readExcelChanges } from '../grader/excel-import';
 import { gradeOf } from '../grader/grade';
-import { writeWorkbook } from '../grader/output';
+import fs from 'node:fs';
+import { sha256 } from '../grader/files';
+import { GRADES_HASH_FILE, writeGradesWorkbook, writeWorkbook } from '../grader/output';
 import { ex1Results } from './test-fixtures';
 
 const ex = exercises.ex1;
@@ -105,5 +107,50 @@ test.describe('excel import', () => {
     expect(changes.groups).toEqual([{ name: 'cgroup02', removed: [], added: [], grade: computed }]);
     const applied = applyEdits(results, ex.comments, excelChangesToEdits(changes, undefined, results));
     expect(gradeOf(applied.results.find((r) => r.group === 'cgroup02')!)).toBe(computed);
+  });
+});
+
+test.describe('excel guard', () => {
+  const setup = () => {
+    const dir = test.info().outputPath();
+    return { dir, file: path.join(dir, 'grades.xlsx'), hashFile: path.join(dir, GRADES_HASH_FILE) };
+  };
+
+  test('writes and records the hash', async () => {
+    const { dir, file, hashFile } = setup();
+    expect(await writeGradesWorkbook(dir, ex, ex1Results(), undefined, false)).toEqual({ written: true });
+    expect(fs.readFileSync(hashFile, 'utf8').trim()).toBe(sha256(fs.readFileSync(file)));
+  });
+
+  test('an unchanged file without a hash file is overwritten', async () => {
+    const { dir, hashFile } = setup();
+    await writeGradesWorkbook(dir, ex, ex1Results(), undefined, false);
+    fs.rmSync(hashFile);
+    expect((await writeGradesWorkbook(dir, ex, ex1Results(), undefined, false)).written).toBe(true);
+  });
+
+  test('a file changed in Excel is kept', async () => {
+    const { dir, file } = setup();
+    await writeGradesWorkbook(dir, ex, ex1Results(), undefined, false);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(file);
+    workbook.getWorksheet(ex.sheetName)!.getCell('C3').value = null;
+    await workbook.xlsx.writeFile(file);
+    const before = fs.readFileSync(file);
+    expect(await writeGradesWorkbook(dir, ex, ex1Results(), undefined, false)).toEqual({ written: false, reason: 'changed' });
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+  });
+
+  test('an open file is kept', async () => {
+    const { dir } = setup();
+    fs.writeFileSync(path.join(dir, '~$grades.xlsx'), '');
+    expect(await writeGradesWorkbook(dir, ex, ex1Results(), undefined, false)).toEqual({ written: false, reason: 'open' });
+  });
+
+  test('overwriteExcel writes anyway', async () => {
+    const { dir, file } = setup();
+    fs.writeFileSync(path.join(dir, '~$grades.xlsx'), '');
+    expect(await writeGradesWorkbook(dir, ex, ex1Results(), undefined, true)).toEqual({ written: true });
+    expect(fs.existsSync(file)).toBe(true);
   });
 });

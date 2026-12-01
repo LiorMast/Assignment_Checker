@@ -5,6 +5,8 @@ import type { ExerciseInfo } from '../exercises/registry';
 import { pointsLabel, type Comment } from './comments';
 import { gradeOf, feedbackText } from './grade';
 import { applyEdits, loadEdits, type AppliedEdits, type GradeEdits } from './edits';
+import { writeFileAtomic, sha256 } from './files';
+import { readExcelChanges, isEmptyChanges } from './excel-import';
 import { loadExerciseRoster, ROSTER_FILE, type Roster } from './roster';
 import type { StudentResult } from './types';
 
@@ -15,24 +17,79 @@ export { gradeOf };
  * (manual-submissions/<ex>/grade-edits.json) applied, grades.xlsx, feedback/<id>.txt,
  * summary.html and (with a roster) students.xlsx into `dir`.
  */
-export async function writeOutputs(dir: string, exercise: ExerciseInfo, results: StudentResult[]): Promise<AppliedEdits> {
-  fs.mkdirSync(path.join(dir, 'feedback'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(results, null, 2));
+export interface OutputReport extends AppliedEdits {
+  /** Outputs that could not be written (English: file name and message); the others were still written. */
+  failed: string[];
+  excelBlocked?: 'open' | 'changed';
+}
+
+/** Holds the hash of the last grades.xlsx this code wrote, to tell whether it was changed in Excel since. */
+export const GRADES_HASH_FILE = '.grades-xlsx.sha256';
+
+/**
+ * Writes grades.xlsx unless it is open in Excel (`~$grades.xlsx` next to it) or was changed in Excel
+ * since the last write and those changes are not imported yet. `overwriteExcel` writes anyway.
+ */
+export async function writeGradesWorkbook(
+  dir: string,
+  exercise: ExerciseInfo,
+  automatic: StudentResult[],
+  edits: GradeEdits | undefined,
+  overwriteExcel: boolean,
+): Promise<{ written: boolean; reason?: 'open' | 'changed' }> {
+  const file = path.join(dir, 'grades.xlsx');
+  const hashFile = path.join(dir, GRADES_HASH_FILE);
+  if (!overwriteExcel) {
+    if (fs.existsSync(path.join(dir, '~$grades.xlsx'))) return { written: false, reason: 'open' };
+    if (fs.existsSync(file)) {
+      const known = fs.existsSync(hashFile) ? fs.readFileSync(hashFile, 'utf8').trim() : undefined;
+      if (known !== sha256(fs.readFileSync(file)) && !isEmptyChanges(await readExcelChanges(file, exercise, automatic, edits))) {
+        return { written: false, reason: 'changed' };
+      }
+    }
+  }
+  const buffer = await workbookBuffer(exercise, automatic, edits);
+  writeFileAtomic(file, buffer);
+  writeFileAtomic(hashFile, sha256(buffer));
+  return { written: true };
+}
+
+export async function writeOutputs(
+  dir: string,
+  exercise: ExerciseInfo,
+  results: StudentResult[],
+  options: { overwriteExcel?: boolean } = {},
+): Promise<OutputReport> {
+  const failed: string[] = [];
+  const attempt = async <T>(name: string, run: () => T | Promise<T>): Promise<T | undefined> => {
+    try {
+      return await run();
+    } catch (error) {
+      failed.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  };
+  await attempt('results.json', () => writeFileAtomic(path.join(dir, 'results.json'), JSON.stringify(results, null, 2)));
   const edits = loadEdits(exercise.key);
   const applied = applyEdits(results, exercise.comments, edits);
   const edited: ExerciseInfo = { ...exercise, comments: applied.comments };
-  for (const r of applied.results) fs.writeFileSync(path.join(dir, 'feedback', `${r.id}.txt`), feedback(edited, r));
-  await writeWorkbook(path.join(dir, 'grades.xlsx'), exercise, results, edits);
-  fs.writeFileSync(path.join(dir, 'summary.html'), summaryHtml(edited, applied.results));
-  const roster = await loadExerciseRoster(exercise.key);
-  const students = path.join(dir, 'students.xlsx');
-  if (roster) await writeStudentsReport(students, edited, applied.results, roster);
-  else fs.rmSync(students, { force: true });
-  return applied;
+  for (const r of applied.results) await attempt(`feedback/${r.id}.txt`, () => writeFileAtomic(path.join(dir, 'feedback', `${r.id}.txt`), feedback(edited, r)));
+  let excelBlocked: OutputReport['excelBlocked'];
+  await attempt('grades.xlsx', async () => {
+    excelBlocked = (await writeGradesWorkbook(dir, exercise, results, edits, options.overwriteExcel ?? false)).reason;
+  });
+  await attempt('summary.html', () => writeFileAtomic(path.join(dir, 'summary.html'), summaryHtml(edited, applied.results)));
+  await attempt('students.xlsx', async () => {
+    const roster = await loadExerciseRoster(exercise.key);
+    const students = path.join(dir, 'students.xlsx');
+    if (roster) await writeStudentsReport(students, edited, applied.results, roster);
+    else fs.rmSync(students, { force: true });
+  });
+  return { ...applied, failed, ...(excelBlocked ? { excelBlocked } : {}) };
 }
 
 /** The console summary after the reports are written. */
-export function printSummary(dir: string, applied: AppliedEdits) {
+export function printSummary(dir: string, applied: OutputReport) {
   const results = applied.results;
   const grades = results.map(gradeOf).filter((g): g is number => g !== undefined);
   const average = grades.length ? (grades.reduce((a, b) => a + b, 0) / grades.length).toFixed(1) : '-';
@@ -44,6 +101,9 @@ export function printSummary(dir: string, applied: AppliedEdits) {
   const checked = results.filter((r) => r.checked).length;
   if (edited || checked) console.log(`  ${edited} with hand edits, ${checked} marked as checked (grade-edits.json)`);
   for (const warning of applied.warnings) console.warn(`  ! grade-edits.json: ${warning}`);
+  if (applied.excelBlocked === 'changed') console.warn('  ! grades.xlsx was not rewritten: it was changed in Excel (import the changes in the GUI, ציונים tab)');
+  else if (applied.excelBlocked === 'open') console.warn('  ! grades.xlsx was not rewritten: it is open in Excel');
+  for (const failure of applied.failed) console.warn(`  ! failed to write ${failure}`);
   console.log(`  ${rel(path.join(dir, 'grades.xlsx'))}`);
   if (fs.existsSync(path.join(dir, 'students.xlsx'))) console.log(`  ${rel(path.join(dir, 'students.xlsx'))}   (every student in groups.xlsx)`);
   console.log(`  ${rel(path.join(dir, 'summary.html'))}`);
@@ -110,7 +170,7 @@ async function writeStudentsReport(file: string, exercise: ExerciseInfo, results
   }
   sheet.addRow([]);
   sheet.addRow([`נוצר מ-${path.basename(ROSTER_FILE)}, גרסת טבלת ההערות ${exercise.commentsVersion}`]);
-  await workbook.xlsx.writeFile(file);
+  writeFileAtomic(file, (await workbook.xlsx.writeBuffer()) as unknown as Uint8Array);
 }
 
 /** Keeps IDs numeric like in the course workbook, unless that would drop a leading zero. */
@@ -140,8 +200,12 @@ const CHUNK = 30000;
  * so grades-viewer.html can open the file and keep editing.
  */
 export async function writeWorkbook(file: string, exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits) {
+  writeFileAtomic(file, await workbookBuffer(exercise, automatic, edits));
+}
+
+async function workbookBuffer(exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits): Promise<Uint8Array> {
   const applied = applyEdits(automatic, exercise.comments, edits);
-  await writeVisibleSheets(file, { ...exercise, comments: applied.comments }, applied.results, (workbook) => {
+  return writeVisibleSheets({ ...exercise, comments: applied.comments }, applied.results, (workbook) => {
     const data = workbook.addWorksheet(DATA_SHEET, { state: 'hidden' });
     const comments: Comment[] = Object.values(exercise.comments);
     const meta = { format: 1, exercise: exercise.key, title: exercise.title, sheetName: exercise.sheetName, gradeHeader: exercise.gradeHeader, commentsVersion: exercise.commentsVersion };
@@ -158,7 +222,7 @@ export async function writeWorkbook(file: string, exercise: ExerciseInfo, automa
   });
 }
 
-async function writeVisibleSheets(file: string, exercise: ExerciseInfo, results: StudentResult[], addMore: (workbook: ExcelJS.Workbook) => void) {
+async function writeVisibleSheets(exercise: ExerciseInfo, results: StudentResult[], addMore: (workbook: ExcelJS.Workbook) => void): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet(exercise.sheetName, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }] });
   const hasGroups = results.some((r) => r.group);
@@ -215,7 +279,7 @@ async function writeVisibleSheets(file: string, exercise: ExerciseInfo, results:
     for (const reason of g.review) details.addRow([idCell(g.id), null, 'לבדיקה ידנית', null, reason, ...group]);
   }
   addMore(workbook);
-  await workbook.xlsx.writeFile(file);
+  return (await workbook.xlsx.writeBuffer()) as unknown as Uint8Array;
 }
 
 /** Feedback text for the student. Manual-review reasons are for the grader and are left out. */
