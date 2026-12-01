@@ -227,6 +227,69 @@ test.describe('server', () => {
   });
 });
 
+test.describe('overview next step', () => {
+  test.describe.configure({ mode: 'default' });
+  let server: TestServer;
+  let dataRoot: string;
+  test.beforeAll(async () => {
+    dataRoot = makeDataRoot(test.info().outputPath('data'));
+    server = await startTestServer(dataRoot);
+  });
+  test.afterAll(async () => {
+    await server?.stop();
+  });
+  const put = (rel: string, data: unknown) => {
+    const file = path.join(dataRoot, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(data));
+  };
+  const record = (group: string) => ({ group, assignedBy: 'link', exercise: 1, students: [], earlier: [], violations: [] });
+  const overviewOf = async (key: string) => {
+    const res = await fetch(`${server.url}/api/overview`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { exercises: Record<string, any>[] };
+    return body.exercises.find((e) => e.key === key)!;
+  };
+  const result = (group: string, extra: object = {}) => ({ id: group, group, graded: true, flags: [], review: [], ...extra });
+
+  test('grade: a submitted group has no result', async () => {
+    put('submissions/ex2/.groups.json', { cgroup05: record('cgroup05') });
+    expect((await overviewOf('ex2')).next).toBe('grade');
+    // Results exist, but not for every submitted group.
+    put('results/ex2/results.json', [result('cgroup06')]);
+    expect((await overviewOf('ex2')).next).toBe('grade');
+  });
+
+  test('publish: every submitted group has a clean result', async () => {
+    put('results/ex2/results.json', [result('cgroup05')]);
+    expect(await overviewOf('ex2')).toMatchObject({ submitted: 1, graded: 1, review: 0, next: 'publish' });
+  });
+
+  test('review stops once the result is checked', async () => {
+    put('results/ex2/results.json', [result('cgroup05', { review: ['x'] })]);
+    expect((await overviewOf('ex2')).next).toBe('review');
+    put('results/ex2/results.json', [result('cgroup05', { review: ['x'], checked: true })]);
+    expect(await overviewOf('ex2')).toMatchObject({ review: 0, checked: 1, next: 'publish' });
+  });
+
+  test('none: submissions for an exercise without a grader', async () => {
+    put('submissions/ex4/.groups.json', { cgroup05: record('cgroup05') });
+    expect(await overviewOf('ex4')).toMatchObject({ submitted: 1, hasGrader: false, next: 'none' });
+  });
+
+  test('a damaged results.json breaks only its own card', async () => {
+    put('results/ex3/results.json', [null, { id: 'x' }]);
+    const res = await fetch(`${server.url}/api/overview`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { exercises: { key: string }[] };
+    expect(body.exercises.map((e) => e.key)).toEqual(['ex1', 'ex2', 'ex3', 'ex4', 'ex5a', 'ex5b']);
+    expect((await overviewOf('ex1')).submitted).toBe(1);
+    // An unparsable file is read as "no results" the same way.
+    fs.writeFileSync(path.join(dataRoot, 'results', 'ex3', 'results.json'), '{broken');
+    expect((await overviewOf('ex3')).key).toBe('ex3');
+  });
+});
+
 test.describe('request checks', () => {
   test('isAllowedHost', () => {
     for (const host of ['localhost:5170', '[::1]:5170', '10.0.0.5', '127.0.0.1', 'LOCALHOST', 'grader.lan:80']) {

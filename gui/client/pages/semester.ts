@@ -26,14 +26,17 @@ function count(label: string, value: number): HTMLElement {
 }
 
 export function card(e: ExerciseOverview): HTMLElement {
-  const empty = !e.submitted && !e.graded && !e.review && !e.checked;
+  const empty = !e.error && !e.submitted && !e.graded && !e.review && !e.checked;
   return el(
     'article',
     { class: 'card', 'data-ex': e.key },
     el('h2', {}, el('a', { href: href(e.key, 'steps') }, e.title)),
     el('p', { class: 'sub' }, `פרסום ${dateText(e.publish)} · הגשה עד ${dateText(e.due)}`),
+    e.error && el('p', { class: 'error', role: 'alert' }, e.error),
     !e.hasGrader && el('p', { class: 'note' }, 'אין בודק אוטומטי'),
-    empty
+    e.error
+      ? null
+      : empty
       ? el('p', { class: 'placeholder' }, 'אין עדיין נתונים')
       : el('div', { class: 'stats' }, count('הוגשו', e.submitted), count('נבדקו', e.graded), count('לבדיקה ידנית', e.review), count('אושרו', e.checked)),
     e.next !== 'none' && el('a', { class: 'btn primary small', href: href(e.key, NEXT_TAB[e.next]) }, NEXT_LABEL[e.next]),

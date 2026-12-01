@@ -33,15 +33,22 @@ export interface ExerciseOverview {
   checked: number;
   next: 'fetch' | 'grade' | 'review' | 'publish' | 'none';
   hints: Hint[];
+  /** Set (in Hebrew) when this exercise's data could not be read; the other fields are then empty. */
+  error?: string;
 }
 
 const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 /** The schedule's exercises in order, then registry keys the schedule doesn't have. */
 export function exerciseKeys(): string[] {
-  const keys = loadSchedule()
-    .sort((a, b) => a.publish.getTime() - b.publish.getTime())
-    .map((e) => e.key);
+  let keys: string[] = [];
+  try {
+    keys = loadSchedule()
+      .sort((a, b) => a.publish.getTime() - b.publish.getTime())
+      .map((e) => e.key);
+  } catch (error) {
+    console.error('reading exercises/schedule.md failed:', error);
+  }
   return [...keys, ...Object.keys(exercises).filter((k) => !keys.includes(k))];
 }
 
@@ -114,6 +121,14 @@ export function rerunHints(exercise: string): Hint[] {
 function readResults(exercise: string): StudentResult[] {
   const results = readJson<StudentResult[]>(path.join(resultsDir(exercise), 'results.json'));
   if (!Array.isArray(results)) return [];
+  // A damaged row (null, no id) is dropped; missing lists count as empty.
+  const sound = results
+    .filter((r): r is StudentResult => !!r && typeof r === 'object' && typeof r.id === 'string')
+    .map((r) => ({ ...r, flags: Array.isArray(r.flags) ? r.flags : [], review: Array.isArray(r.review) ? r.review : [], graded: r.graded === true }));
+  return withEdits(exercise, sound);
+}
+
+function withEdits(exercise: string, results: StudentResult[]): StudentResult[] {
   const info = exercises[exercise];
   if (!info) return results;
   try {
@@ -123,7 +138,7 @@ function readResults(exercise: string): StudentResult[] {
   }
 }
 
-export function exerciseOverview(key: string): ExerciseOverview {
+function exerciseOverviewUnsafe(key: string): ExerciseOverview {
   const entry = loadSchedule().find((e) => e.key === key);
   const info = exercises[key];
   const records = readJson<Record<string, unknown>>(groupsFile(key)) ?? {};
@@ -134,8 +149,9 @@ export function exerciseOverview(key: string): ExerciseOverview {
   const review = results.filter((r) => !r.checked && (!r.graded || r.review.length > 0)).length;
   const hasGrader = !!info;
   let next: ExerciseOverview['next'];
+  const hasResult = (id: string) => results.some((r) => (r.group ?? r.id) === id);
   if (!submittedIds.size && !results.length) next = 'fetch';
-  else if (hasGrader && results.length < submittedIds.size) next = 'grade';
+  else if (hasGrader && (!results.length || [...submittedIds].some((id) => !hasResult(id)))) next = 'grade';
   else if (review > 0) next = 'review';
   else if (results.length) next = 'publish';
   else next = 'none';
@@ -154,6 +170,30 @@ export function exerciseOverview(key: string): ExerciseOverview {
     next,
     hints: rerunHints(key),
   };
+}
+
+/** One exercise's overview; a failure becomes a card with an error instead of breaking the page. */
+export function exerciseOverview(key: string): ExerciseOverview {
+  try {
+    return exerciseOverviewUnsafe(key);
+  } catch (error) {
+    console.error(`overview of ${key} failed:`, error);
+    return {
+      key,
+      title: exercises[key]?.title ?? key,
+      number: Number.parseInt(key.replace(/^ex/, ''), 10) || 0,
+      publish: '',
+      due: '',
+      hasGrader: !!exercises[key],
+      submitted: 0,
+      graded: 0,
+      review: 0,
+      checked: 0,
+      next: 'none',
+      hints: [],
+      error: 'לא ניתן לקרוא את נתוני התרגיל',
+    };
+  }
 }
 
 export const overview = (): ExerciseOverview[] => exerciseKeys().map(exerciseOverview);
