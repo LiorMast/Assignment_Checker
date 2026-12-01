@@ -1,9 +1,10 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
-import http from 'node:http';
+import http, { type IncomingMessage } from 'node:http';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { safeJoin } from './files';
-import { isAllowedHost } from './http';
+import { HttpError, isAllowedHost, readJson, readRaw } from './http';
 import { wslNatHint } from './server';
 import { makeDataRoot } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
@@ -133,6 +134,19 @@ test.describe('request checks', () => {
     for (const host of ['a.b', 'localhost.evil.com', undefined, '', 'localhost:x', '[nonsense]:1', '::1', 'evil.example:5170']) {
       expect(isAllowedHost(host, ['grader.lan']), String(host)).toBe(false);
     }
+  });
+
+  test('readJson needs a JSON type and readRaw a body under the limit', async () => {
+    const request = (chunks: string[], headers: Record<string, string>) =>
+      Object.assign(Readable.from(chunks.map((c) => Buffer.from(c))), { headers, complete: true }) as unknown as IncomingMessage;
+    const status = (p: Promise<unknown>) => p.then(() => 0, (e) => (e instanceof HttpError ? e.status : -1));
+    expect(await readJson(request(['{"a":', '1}'], { 'content-type': 'application/json; charset=utf-8' }))).toEqual({ a: 1 });
+    expect(await status(readJson(request(['{"a":1}'], { 'content-type': 'text/plain' })))).toBe(415);
+    expect(await status(readJson(request(['{"a":1}'], {})))).toBe(415);
+    expect(await status(readJson(request(['{a:1}'], { 'content-type': 'application/json' })))).toBe(400);
+    expect((await readRaw(request(['PK', '\x03\x04'], {}), 10)).length).toBe(4);
+    expect(await status(readRaw(request(['12345', '67890'], {}), 6))).toBe(413);
+    expect(await status(readRaw(request(['1'], { 'content-length': '100' }), 10))).toBe(413);
   });
 
   test('safeJoin keeps paths inside the root', () => {
