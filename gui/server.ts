@@ -43,6 +43,11 @@ function registerShellRoutes(router: Router, ctx: AppContext): void {
 /** Extra host names allowed in the Host header (GUI_HOSTS, comma-separated). */
 const guiHosts = () => (process.env.GUI_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
 
+/** The server's request listener: the request checks, the router, and errors answered as JSON. */
+export function requestHandler(router: Router, extraHosts: string[]): http.RequestListener {
+  return (req, res) => void handleRequest(router, extraHosts, req, res);
+}
+
 async function handleRequest(router: Router, extraHosts: string[], req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
     const refused = checkRequest(req, extraHosts);
@@ -63,8 +68,9 @@ function sendError(req: IncomingMessage, res: ServerResponse, error: unknown): v
   }
   // A body that wasn't read (refused, or too large) is not drained: the connection is closed instead.
   if (!req.complete) res.setHeader('Connection', 'close');
-  const status = error instanceof HttpError ? error.status : 500;
-  sendJson(res, status, { error: error instanceof Error ? error.message : String(error) });
+  if (error instanceof HttpError) sendJson(res, error.status, { error: error.message });
+  // Anything else may carry file paths or build output: it was logged above and is never sent.
+  else sendJson(res, 500, { error: 'internal error' });
 }
 
 /** The URL to print for a listening address: `localhost` for the wildcard addresses. */
@@ -83,7 +89,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerFileRoutes(router);
 
   const extraHosts = guiHosts();
-  const server = http.createServer((req, res) => void handleRequest(router, extraHosts, req, res));
+  const server = http.createServer(requestHandler(router, extraHosts));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(opts.port, opts.host, () => {

@@ -1,11 +1,12 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import http, { type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { safeJoin } from './files';
-import { HttpError, isAllowedHost, readJson, readRaw } from './http';
-import { wslNatHint } from './server';
+import { HttpError, isAllowedHost, readJson, readRaw, Router } from './http';
+import { requestHandler, wslNatHint } from './server';
 import { makeDataRoot } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
 
@@ -147,6 +148,36 @@ test.describe('request checks', () => {
     expect((await readRaw(request(['PK', '\x03\x04'], {}), 10)).length).toBe(4);
     expect(await status(readRaw(request(['12345', '67890'], {}), 6))).toBe(413);
     expect(await status(readRaw(request(['1'], { 'content-length': '100' }), 10))).toBe(413);
+  });
+
+  test('an internal error is logged but its message is not sent', async () => {
+    const router = new Router();
+    router.add('GET', '/boom', () => {
+      throw new Error("ENOENT: no such file or directory, open '/home/someone/secret/results.json'");
+    });
+    router.add('GET', '/teapot', () => {
+      throw new HttpError(418, 'הודעה למשתמש');
+    });
+    const server = http.createServer(requestHandler(router, []));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const logged: unknown[][] = [];
+    const consoleError = console.error;
+    console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      const boom = await fetch(`${base}/boom`);
+      expect(boom.status).toBe(500);
+      const text = await boom.text();
+      expect(JSON.parse(text)).toEqual({ error: 'internal error' });
+      expect(text).not.toContain('/home');
+      expect(String(logged.flat().find((a) => a instanceof Error))).toContain('/home/someone/secret/results.json');
+      const teapot = await fetch(`${base}/teapot`);
+      expect(teapot.status).toBe(418);
+      expect(await teapot.json()).toEqual({ error: 'הודעה למשתמש' });
+    } finally {
+      console.error = consoleError;
+      server.close();
+    }
   });
 
   test('safeJoin keeps paths inside the root', () => {
