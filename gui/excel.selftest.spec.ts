@@ -8,7 +8,9 @@ import { excelChangesToEdits, isEmptyChanges, readExcelChanges } from '../grader
 import { gradeOf } from '../grader/grade';
 import fs from 'node:fs';
 import { sha256 } from '../grader/files';
-import { GRADES_HASH_FILE, writeGradesWorkbook, writeWorkbook } from '../grader/output';
+import { GRADES_HASH_FILE, publishWorkbook, writeGradesWorkbook, writeWorkbook } from '../grader/output';
+import type { GradeEdits } from '../grader/edits';
+import type { StudentResult } from '../grader/types';
 import { ex1Results } from './test-fixtures';
 
 const ex = exercises.ex1;
@@ -152,5 +154,65 @@ test.describe('excel guard', () => {
     fs.writeFileSync(path.join(dir, '~$grades.xlsx'), '');
     expect(await writeGradesWorkbook(dir, ex, ex1Results(), undefined, true)).toEqual({ written: true });
     expect(fs.existsSync(file)).toBe(true);
+  });
+});
+
+test.describe('publish workbook', () => {
+  test('the publish download has only the grades and the used comments', async () => {
+    const results = ex1Results();
+    const comments = ex.comments;
+    // Edits that change which comments are used: one is removed everywhere, one hand-added comment is given, one isn't.
+    const edits: GradeEdits = {
+      version: 1,
+      comments: { [no('NO_HEADER')]: { points: 4 }, 201: { text: 'הערה ידנית', points: 3 }, 202: { text: 'לא בשימוש', points: 2 } },
+      groups: { cgroup01: { flags: { [no('BOX_NO_LIST')]: null } }, '444444442': { flags: { 201: {} } } },
+    };
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load((await publishWorkbook(ex, results, edits)) as unknown as ArrayBuffer);
+    expect(workbook.worksheets.map((s) => s.name)).toEqual([ex.sheetName]); // nothing internal
+    const sheet = workbook.worksheets[0];
+    const cell = (row: number, col: number) => sheet.getRow(row).getCell(col).value ?? null;
+    const column = (col: number) => {
+      const values: unknown[] = [];
+      for (let row = 3; row <= sheet.rowCount; row++) if (cell(row, col) !== null) values.push(cell(row, col));
+      return values;
+    };
+
+    // The grades: one row per student, with the edits applied.
+    const applied = applyEdits(results, comments, edits);
+    const [g1, g2, solo] = applied.results;
+    const nos = (r: StudentResult) => {
+      const list = r.flags.map((f) => f.no);
+      return list.length === 1 ? list[0] : list.join(',');
+    };
+    expect(column(2)).toEqual([gradeOf(g1), gradeOf(g1), ...(gradeOf(g2) === undefined ? [] : [gradeOf(g2)]), gradeOf(solo)]);
+    expect([cell(3, 3), cell(4, 3), cell(5, 3), cell(6, 3)]).toEqual([nos(g1), nos(g1), nos(g2), nos(solo)]);
+
+    // The comments table: only the comments some student got, in table order, with their (edited) numbers and points.
+    const used = [no('NO_HEADER'), no('FEW_BOXES'), no('NO_RTL'), 201].sort((a, b) => a - b);
+    expect(column(5)).toEqual(used);
+    expect(column(5)).not.toContain(no('BOX_NO_LIST'));
+    expect(column(5)).not.toContain(202);
+    const row = (n: number) => 3 + used.indexOf(n);
+    expect([cell(row(no('NO_HEADER')), 6), cell(row(no('NO_HEADER')), 7)]).toEqual([C.NO_HEADER.text, 4]);
+    expect([cell(row(201), 6), cell(row(201), 7)]).toEqual(['הערה ידנית', 3]);
+
+    // Layout: RTL, frozen rows, merges, headers, widths, fills, fonts, borders.
+    expect(sheet.views[0]).toMatchObject({ rightToLeft: true, state: 'frozen', ySplit: 2 });
+    expect(Object.keys((sheet as unknown as { _merges: object })._merges).sort()).toEqual(['A1', 'E1']);
+    expect(sheet.getCell('A1').isMerged && sheet.getCell('C1').isMerged && sheet.getCell('G1').isMerged).toBe(true);
+    expect(sheet.getCell('A1').value).toBe(ex.title);
+    expect(sheet.getCell('E1').value).toBe('טבלת הערות');
+    expect([1, 2, 3, 5, 6, 7].map((c) => sheet.getCell(2, c).value)).toEqual(['זהות', ex.gradeHeader, 'מספרי הערות  (מתוך טבלת הערות בצד שמאל)', 'מספר הערה', 'תוכן הערה', 'ניקוד להפחתה']);
+    expect([1, 2, 3, 4, 5, 6, 7].map((c) => sheet.getColumn(c).width)).toEqual([14, 12, 57.86, 17.14, 17.14, 95, 18]);
+    const fill = (ref: string) => (sheet.getCell(ref).fill as ExcelJS.FillPattern).fgColor?.argb;
+    expect([fill('A1'), fill('E1'), fill('A2'), fill('E2')]).toEqual(['FFD9D2E9', 'FFF4CCCC', 'FFFFF2CC', 'FFFCE5CD']);
+    expect(sheet.getCell('A1').font).toMatchObject({ name: 'Arial', size: 16, bold: true });
+    expect(sheet.getCell('A2').font).toMatchObject({ name: 'Arial', size: 12, bold: true });
+    expect(sheet.getCell('E2').font).toMatchObject({ name: 'Arial', size: 11, bold: true });
+    expect(sheet.getCell('A3').font).toMatchObject({ name: 'Arial', size: 11 });
+    expect(sheet.getCell('A3').border).toMatchObject({ left: { style: 'thin' }, right: { style: 'thin' }, top: { style: 'thin' }, bottom: { style: 'thin' } });
+    expect(sheet.getCell('A3').alignment).toMatchObject({ horizontal: 'center' });
+    expect(sheet.getCell('F3').alignment).toMatchObject({ horizontal: 'right', wrapText: true });
   });
 });

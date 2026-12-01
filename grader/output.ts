@@ -282,6 +282,72 @@ async function writeVisibleSheets(exercise: ExerciseInfo, results: StudentResult
   return (await workbook.xlsx.writeBuffer()) as unknown as Uint8Array;
 }
 
+/**
+ * The publish edition for the students (grades_publish_template.xlsx): only the grades sheet, without the
+ * manual-review and group columns, styled like the course workbook. Nothing internal goes in it.
+ * Its comments table lists only the comments some student got (after the hand edits).
+ */
+export async function publishWorkbook(exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits): Promise<Buffer> {
+  const applied = applyEdits(automatic, exercise.comments, edits);
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet(exercise.sheetName, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }] });
+  sheet.columns = [14, 12, 57.86, 17.14, 17.14, 95, 18].map((width) => ({ width }));
+
+  const font = (size: number, bold = false): Partial<ExcelJS.Font> => ({ name: 'Arial', family: 2, size, bold });
+  const solid = (argb: string): ExcelJS.Fill => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+  const side: Partial<ExcelJS.Border> = { style: 'thin', color: { argb: 'FF000000' } };
+  const border: Partial<ExcelJS.Borders> = { left: side, right: side, top: side, bottom: side };
+  const centered: Partial<ExcelJS.Alignment> = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  const style = {
+    title: { font: font(16, true), fill: solid('FFD9D2E9'), alignment: centered },
+    poolTitle: { font: font(16, true), fill: solid('FFF4CCCC'), alignment: centered },
+    head: { font: font(12, true), fill: solid('FFFFF2CC'), alignment: centered },
+    poolHead: { font: font(11, true), fill: solid('FFFCE5CD'), alignment: centered },
+    center: { font: font(11), alignment: { horizontal: 'center' } as Partial<ExcelJS.Alignment> },
+    centerWrap: { font: font(11), alignment: { horizontal: 'center', wrapText: true } as Partial<ExcelJS.Alignment> },
+    right: { font: font(11), alignment: { horizontal: 'right' } as Partial<ExcelJS.Alignment> },
+    rightWrap: { font: font(11), alignment: { horizontal: 'right', wrapText: true } as Partial<ExcelJS.Alignment> },
+  };
+  const set = (row: number, col: number, value: ExcelJS.CellValue, s: { font: Partial<ExcelJS.Font>; fill?: ExcelJS.Fill; alignment: Partial<ExcelJS.Alignment> }) => {
+    const cell = sheet.getCell(row, col);
+    cell.value = value;
+    cell.font = s.font;
+    if (s.fill) cell.fill = s.fill;
+    cell.alignment = s.alignment;
+    cell.border = border;
+  };
+
+  set(1, 1, exercise.title, style.title);
+  set(1, 2, null, style.title);
+  set(1, 3, null, style.title);
+  set(1, 5, 'טבלת הערות', style.poolTitle);
+  set(1, 6, null, style.poolTitle);
+  set(1, 7, null, style.poolTitle);
+  sheet.mergeCells('A1:C1');
+  sheet.mergeCells('E1:G1');
+  set(2, 1, 'זהות', style.head);
+  set(2, 2, exercise.gradeHeader, style.head);
+  set(2, 3, 'מספרי הערות  (מתוך טבלת הערות בצד שמאל)', style.head);
+  set(2, 5, 'מספר הערה', style.poolHead);
+  set(2, 6, 'תוכן הערה', style.poolHead);
+  set(2, 7, 'ניקוד להפחתה', style.poolHead);
+
+  applied.results.flatMap((r) => gradeRows(r).map((g) => ({ r, g }))).forEach(({ r, g }, i) => {
+    const numbers = r.flags.map((f) => f.no);
+    set(3 + i, 1, idCell(g.id), style.center);
+    set(3 + i, 2, gradeOf(r) ?? null, style.center);
+    set(3 + i, 3, numbers.length === 1 ? numbers[0] : numbers.join(',') || null, style.centerWrap);
+  });
+  // Only the comments some student got; numbers are kept, so gaps are expected.
+  const used = new Set(applied.results.flatMap((r) => r.flags.map((f) => f.no)));
+  Object.values(applied.comments).filter((c) => used.has(c.no)).forEach((c, i) => {
+    set(3 + i, 5, c.no, style.right);
+    set(3 + i, 6, c.text, style.rightWrap);
+    set(3 + i, 7, pointsLabel(c), style.right);
+  });
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
 /** Feedback text for the student. Manual-review reasons are for the grader and are left out. */
 function feedback(exercise: ExerciseInfo, r: StudentResult): string {
   return feedbackText(exercise.title, r);
