@@ -39,6 +39,8 @@ const BLOCKED_MESSAGE = {
 export class Rebuilder {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
+  /** Exercises being rebuilt by this process (the file lock can't tell two of our own rebuilds apart). */
+  private readonly running = new Set<string>();
 
   constructor(
     private readonly hub: EventHub,
@@ -70,11 +72,13 @@ export class Rebuilder {
   async runNow(exercise: string, opts: { overwriteExcel?: boolean } = {}): Promise<OutputReport | 'busy'> {
     const info = exercises[exercise];
     if (!info) throw new HttpError(404, 'אין תרגיל כזה');
+    if (this.running.has(exercise)) return 'busy';
     const lock = tryLock(exercise, 'report');
     if ('heldBy' in lock) {
       console.log(busyMessage(exercise, lock.heldBy));
       return 'busy';
     }
+    this.running.add(exercise);
     try {
       const report = await writeOutputs(resultsDir(exercise), info, loadAutomaticResults(exercise), { overwriteExcel: opts.overwriteExcel });
       if (report.failed.length) this.hub.broadcast({ type: 'rebuild', exercise, state: 'failed', message: failedSummary(report.failed) });
@@ -82,6 +86,7 @@ export class Rebuilder {
       else this.hub.broadcast({ type: 'rebuild', exercise, state: 'done' });
       return report;
     } finally {
+      this.running.delete(exercise);
       lock.release();
     }
   }

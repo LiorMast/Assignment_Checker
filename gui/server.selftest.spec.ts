@@ -497,6 +497,17 @@ test.describe('grades api', () => {
     expect(after.excel.changes).toBeNull();
   });
 
+  test('an invalid edit is a 400 and overlapping rebuilds never overlap', async () => {
+    const bad = await patch({ patch: { groups: { cgroup02: { grade: 120 } } }, base: { groups: { cgroup02: null } } });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).not.toMatch(/[\\/]/);
+    const both = await Promise.all([post('rebuild', { overwriteExcel: true }), post('rebuild', { overwriteExcel: true })]);
+    const statuses = both.map((r) => r.status).sort();
+    expect(statuses[0]).toBe(200);
+    expect([200, 409]).toContain(statuses[1]);
+    expect(fs.existsSync(path.join(dataRoot, 'results', 'ex1', '.lock'))).toBe(false);
+  });
+
   test('downloads', async () => {
     const publish = await fetch(`${server.url}/api/exercises/ex1/publish.xlsx`);
     expect(publish.status).toBe(200);

@@ -4,7 +4,7 @@ import { exercises } from '../../exercises/registry';
 import { sha256 } from '../../grader/files';
 import { isEmptyChanges, excelChangesToEdits, readExcelChanges, type ExcelChanges } from '../../grader/excel-import';
 import { lockedBy } from '../../grader/lock';
-import { loadEdits, saveEdits, type GradeEdits } from '../../grader/edits';
+import { editsProblem, loadEdits, saveEdits, type GradeEdits } from '../../grader/edits';
 import { GRADES_HASH_FILE, publishWorkbook, type OutputReport } from '../../grader/output';
 import { resultsDir } from '../../grader/paths';
 import { mergeEditsPatch, type EditsPatch } from '../shared/edits-patch';
@@ -73,12 +73,9 @@ export function registerGradesApi(router: Router, hub: EventHub, rebuilder: Rebu
       sendJson(res, 409, { conflicts: merged.conflicts });
       return;
     }
-    try {
-      saveEdits(info.key, merged.edits);
-    } catch (error) {
-      // editsProblem text is about the request's content (no paths).
-      throw new HttpError(400, `העריכה אינה תקינה: ${error instanceof Error ? error.message.replace(/^grade edits: /, '') : ''}`);
-    }
+    // Only a content problem is the caller's (400); disk errors are internal (500, logged).
+    if (editsProblem(merged.edits)) throw new HttpError(400, 'העריכה אינה תקינה');
+    saveEdits(info.key, merged.edits);
     sendJson(res, 200, { ok: true });
     hub.broadcast({ type: 'changed', what: 'edits', exercise: info.key });
     rebuilder.schedule(info.key);
@@ -96,14 +93,21 @@ export function registerGradesApi(router: Router, hub: EventHub, rebuilder: Rebu
     const edits = currentEdits(info.key);
     const state = await excelState(info.key, results, edits);
     if (state.changes && (state.changes.groups.length || state.changes.comments.length)) {
+      let imported: GradeEdits;
       try {
-        saveEdits(info.key, excelChangesToEdits(state.changes, edits, results));
+        imported = excelChangesToEdits(state.changes, edits, results);
       } catch {
         throw new HttpError(400, 'השינויים מאקסל אינם תקינים');
       }
+      saveEdits(info.key, imported);
+      hub.broadcast({ type: 'changed', what: 'edits', exercise: info.key });
     }
-    sendJson(res, 200, summary(await rebuilder.runNow(info.key, { overwriteExcel: true })));
-    hub.broadcast({ type: 'changed', what: 'edits', exercise: info.key });
+    const report = await rebuilder.runNow(info.key, { overwriteExcel: true });
+    if (report === 'busy') {
+      rebuilder.schedule(info.key);
+      throw new HttpError(409, 'השינויים מאקסל נשמרו, והדוחות יתעדכנו כשהתרגיל יתפנה. אם grades.xlsx עדיין ייחסם, ייבאו שוב.');
+    }
+    sendJson(res, 200, summary(report));
   });
 
   router.add('POST', '/api/exercises/:ex/rebuild', async (req, res, params) => {
