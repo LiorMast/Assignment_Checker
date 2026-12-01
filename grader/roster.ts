@@ -3,7 +3,10 @@ import JSZip from 'jszip';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findGroup } from './mail-parse';
-import { manualDir, ROOT } from './paths';
+import { writeFileAtomic } from './files';
+import { DATA_ROOT, manualDir, ROOT } from './paths';
+import { membershipAt, rosterFileProblem, rosterFromGroups, type RosterFile } from './roster-file';
+import { exerciseOrder } from './schedule';
 
 /**
  * The course roster, groups.xlsx (edited every semester; student data, git-ignored): one row per
@@ -11,7 +14,36 @@ import { manualDir, ROOT } from './paths';
  * goes to, and helps tell which group a mail or zip belongs to. The group password column is
  * never read.
  */
-export const ROSTER_FILE = path.join(ROOT, 'groups.xlsx');
+export const ROSTER_FILE = path.join(DATA_ROOT, 'groups.xlsx');
+
+/** The roster the app owns (git-ignored): groups plus the moves that changed membership. Read instead of groups.xlsx when it exists. */
+export const ROSTER_JSON = path.join(DATA_ROOT, 'roster.json');
+
+/** Which roster file the pipeline reads: roster.json when it exists, else groups.xlsx, else none. */
+export function rosterSource(): 'roster.json' | 'groups.xlsx' | undefined {
+  return fs.existsSync(ROSTER_JSON) ? 'roster.json' : fs.existsSync(ROSTER_FILE) ? 'groups.xlsx' : undefined;
+}
+
+/** Reads roster.json (validated); undefined when it doesn't exist. Throws an English message naming the file when it is unreadable or invalid. */
+export function loadRosterFile(): RosterFile | undefined {
+  if (!fs.existsSync(ROSTER_JSON)) return undefined;
+  let data: unknown;
+  try {
+    data = JSON.parse(fs.readFileSync(ROSTER_JSON, 'utf8'));
+  } catch (error) {
+    throw new Error(`roster.json: not valid JSON (${(error as Error).message})`);
+  }
+  const problem = rosterFileProblem(data, exerciseOrder());
+  if (problem) throw new Error(`roster.json: ${problem}`);
+  return data as RosterFile;
+}
+
+/** Validates and writes roster.json atomically (2-space JSON). */
+export function saveRosterFile(file: RosterFile): void {
+  const problem = rosterFileProblem(file, exerciseOrder());
+  if (problem) throw new Error(`roster.json: ${problem}`);
+  writeFileAtomic(ROSTER_JSON, JSON.stringify(file, null, 2) + '\n');
+}
 
 export interface RosterStudent {
   name: string;
@@ -38,11 +70,12 @@ export interface Roster {
 export const groupMembersFile = (exercise: string) => path.join(manualDir(exercise), 'group-members.json');
 
 /**
- * The roster as it stands for one exercise: groups.xlsx with manual-submissions/<exercise>/group-members.json
+ * The roster as it stands for one exercise: roster.json's membership at that exercise (else groups.xlsx), with manual-submissions/<exercise>/group-members.json
  * applied (a group whose students were allowed to submit apart for this exercise only).
  */
 export async function loadExerciseRoster(exercise: string, warn: (message: string) => void = console.warn): Promise<Roster | undefined> {
-  const roster = await loadRoster();
+  const rosterFile = loadRosterFile();
+  const roster = rosterFile ? rosterFromGroups(membershipAt(rosterFile, exercise, exerciseOrder())) : await loadRoster();
   const file = groupMembersFile(exercise);
   if (!roster || !fs.existsSync(file)) return roster;
   const members = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, string[]>;
@@ -77,8 +110,13 @@ export function applyGroupMembers(roster: Roster, members: Record<string, string
   return result;
 }
 
-/** Reads the roster; undefined when the file doesn't exist. */
-export async function loadRoster(file = ROSTER_FILE): Promise<Roster | undefined> {
+/** Reads the roster: the given xlsx; without one, roster.json when it exists, else groups.xlsx. Undefined when the file doesn't exist. */
+export async function loadRoster(file?: string): Promise<Roster | undefined> {
+  if (file === undefined) {
+    const rosterFile = loadRosterFile();
+    if (rosterFile) return rosterFromGroups(rosterFile.groups);
+    file = ROSTER_FILE;
+  }
   if (!fs.existsSync(file)) return undefined;
   // ExcelJS can't parse some table filters Excel writes (e.g. a color filter): drop the tables' autoFilter.
   const zip = await JSZip.loadAsync(fs.readFileSync(file));

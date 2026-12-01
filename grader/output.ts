@@ -7,7 +7,7 @@ import { gradeOf, feedbackText } from './grade';
 import { applyEdits, loadEdits, type AppliedEdits, type GradeEdits } from './edits';
 import { writeFileAtomic, sha256 } from './files';
 import { readExcelChanges, isEmptyChanges } from './excel-import';
-import { loadExerciseRoster, ROSTER_FILE, type Roster } from './roster';
+import { loadExerciseRoster, rosterSource, type Roster } from './roster';
 import type { StudentResult } from './types';
 
 export { gradeOf };
@@ -105,7 +105,7 @@ export function printSummary(dir: string, applied: OutputReport) {
   else if (applied.excelBlocked === 'open') console.warn('  ! grades.xlsx was not rewritten: it is open in Excel');
   for (const failure of applied.failed) console.warn(`  ! failed to write ${failure}`);
   console.log(`  ${rel(path.join(dir, 'grades.xlsx'))}`);
-  if (fs.existsSync(path.join(dir, 'students.xlsx'))) console.log(`  ${rel(path.join(dir, 'students.xlsx'))}   (every student in groups.xlsx)`);
+  if (fs.existsSync(path.join(dir, 'students.xlsx'))) console.log(`  ${rel(path.join(dir, 'students.xlsx'))}   (every student in the roster)`);
   console.log(`  ${rel(path.join(dir, 'summary.html'))}`);
   console.log(`  ${rel(path.join(dir, 'feedback'))}/<id>.txt\n`);
 }
@@ -123,7 +123,7 @@ export interface StudentRow {
 }
 
 /**
- * One row per student of the roster (groups.xlsx), with the grade of the student's group: groups
+ * One row per student of the roster (roster.json or groups.xlsx), with the grade of the student's group: groups
  * without a submission get 0 ("לא הוגש"); submissions that couldn't be graded get no grade. Graded
  * submissions whose group isn't in the roster come last, so no grade is lost.
  */
@@ -169,7 +169,7 @@ async function writeStudentsReport(file: string, exercise: ExerciseInfo, results
     if (color) row.eachCell((cell) => (cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color } }));
   }
   sheet.addRow([]);
-  sheet.addRow([`נוצר מ-${path.basename(ROSTER_FILE)}, גרסת טבלת ההערות ${exercise.commentsVersion}`]);
+  sheet.addRow([`נוצר מרשימת הקבוצות (${rosterSource() ?? 'groups.xlsx'}), גרסת טבלת ההערות ${exercise.commentsVersion}`]);
   writeFileAtomic(file, (await workbook.xlsx.writeBuffer()) as unknown as Uint8Array);
 }
 

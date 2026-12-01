@@ -16,8 +16,8 @@ export interface UnclassifiedMail {
 const ASSIGNED_BY: Record<GroupSource, string> = {
   'by-hand': 'שיוך ידני (mail-groups.json)',
   link: 'לפי התיקייה בלינק',
-  sender: 'לפי כתובת השולח (groups.xlsx)',
-  ids: 'לפי ת"ז במייל (groups.xlsx)',
+  sender: 'לפי כתובת השולח (רשימת הקבוצות)',
+  ids: 'לפי ת"ז במייל (רשימת הקבוצות)',
   subject: 'לפי נושא המייל',
 };
 

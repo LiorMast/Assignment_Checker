@@ -119,6 +119,7 @@ export function manualSubmissions(exercise: string, warnings: string[]): Map<str
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name.startsWith('.') || JUNK.has(entry.name.toLowerCase())) continue;
     if (entry.name === 'mail-groups.json') continue; // read by npm run fetch
+    if (entry.name === 'grade-edits.json') continue; // the grader's hand edits (grader/edits.ts)
     if (entry.name === 'group-members.json') continue; // read with the roster (loadExerciseRoster)
     if (!entry.isDirectory()) {
       warnings.push(`${where}/${entry.name}: ignored (expected a cgroupNN folder holding one zip)`);

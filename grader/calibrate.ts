@@ -15,7 +15,7 @@ const USAGE = `Usage: npm run calibrate -- <exercise>
     { "cgroup12": { "keys": ["NO_RTL", "BOX_NO_SHADOW"], "notes": "why" }, ... }
 
   keys are comment keys from exercises/<exercise>/comments/. Writes results/<exercise>/calibration.md
-  and calibration.html (the same comparison in Hebrew, with the students' names from groups.xlsx).`;
+  and calibration.html (the same comparison in Hebrew, with the students' names from the roster).`;
 
 interface Manual {
   keys: string[];

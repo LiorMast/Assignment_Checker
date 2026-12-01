@@ -21,7 +21,7 @@ import {
 import { ROOT, groupsFile, manualDir, resultsDir, submissionsDir, unzippedDir } from './paths';
 import { extractSubmission, LINKS_FILE, manualFolderId, manualSubmissions, readLinksFile } from './prepare';
 import { loadCourseGroups } from './groups';
-import { loadExerciseRoster, ROSTER_FILE, type Roster } from './roster';
+import { loadExerciseRoster, ROSTER_FILE, rosterSource, type Roster } from './roster';
 import { busyMessage, tryLock } from './lock';
 import { SCHEDULE_FILE, exerciseNumber, loadSchedule, resolveExercise, type ScheduleEntry } from './schedule';
 import { writeSubmissionsReport, type UnclassifiedMail } from './submissions-report';
@@ -113,8 +113,8 @@ async function fetchMails(exercise: string, options: NonNullable<ReturnType<type
   console.log(`${exercise}: mails from ${formatIsraelTime(since)}${deadline ? `, late from ${formatIsraelTime(deadline)}` : ', no deadline'}`);
   console.log(`Scanning ${user} for cgroup mails...`);
   const roster = await loadExerciseRoster(exercise);
-  if (roster) console.log(`Roster ${path.relative(ROOT, ROSTER_FILE)}: ${roster.groups.size} group(s), ${roster.byId.size} student(s)`);
-  else console.warn(`  ! ${path.relative(ROOT, ROSTER_FILE)} not found: groups come from the mails only, students from the subjects`);
+  if (roster) console.log(`Roster ${rosterSource()}: ${roster.groups.size} group(s), ${roster.byId.size} student(s)`);
+  else console.warn(`  ! no roster (${path.basename(ROSTER_FILE)} or roster.json) found: groups come from the mails only, students from the subjects`);
   const known = roster ? new Set(roster.groups.keys()) : loadCourseGroups();
   const mails = await readMails(user, pass, since, known, roster);
   // The subject's tarN and the mail date together decide the exercise (and the part, for ex5a/ex5b).

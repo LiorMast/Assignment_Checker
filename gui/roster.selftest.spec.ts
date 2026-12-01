@@ -1,4 +1,8 @@
 import { test, expect } from '@playwright/test';
+import ExcelJS from 'exceljs';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   applyRosterOp,
   membershipAt,
@@ -122,5 +126,71 @@ test.describe('roster file', () => {
     expect(got.groups).toEqual(expected.groups);
     expect(got.byId).toEqual(expected.byId);
     expect(got.byEmail).toEqual(expected.byEmail);
+  });
+});
+
+// The pipeline reads roster.json: run it in child processes against a temp data root, so nothing under the real project is touched.
+const ROOT_DIR = path.resolve(__dirname, '..');
+const TSX = require.resolve('tsx/cli');
+const runTsx = (args: string[], dataRoot: string) =>
+  spawnSync(process.execPath, [TSX, ...args], { cwd: ROOT_DIR, env: { ...process.env, GRADER_DATA_ROOT: dataRoot }, encoding: 'utf8' });
+
+function dataRootWith(info: { outputPath: (...p: string[]) => string }, file: RosterFile): string {
+  const root = info.outputPath('data');
+  fs.mkdirSync(path.join(root, 'results', 'ex1'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'roster.json'), JSON.stringify(file, null, 2));
+  const result = (group: string, ids: string[], grade: number) => ({ id: group, group, students: ids, graded: true, flags: [], review: [], manualGrade: grade });
+  fs.writeFileSync(
+    path.join(root, 'results', 'ex1', 'results.json'),
+    JSON.stringify([result('cgroup01', [A.id, B.id], 90), result('cgroup02', [C.id], 70)]),
+  );
+  return root;
+}
+
+async function studentsOf(root: string): Promise<Map<string, { group: string; grade: unknown }>> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(path.join(root, 'results', 'ex1', 'students.xlsx'));
+  const rows = new Map<string, { group: string; grade: unknown; footer?: string }>();
+  workbook.worksheets[0].eachRow((row, n) => {
+    if (n > 1 && row.getCell(3).text) rows.set(row.getCell(3).text, { group: row.getCell(1).text, grade: row.getCell(5).value });
+  });
+  return rows;
+}
+
+test.describe('the pipeline reads roster.json', () => {
+  test("students.xlsx for ex1 keeps the old group's grade", async ({}, info) => {
+    const moved = applyRosterOp(fixture(), { op: 'moveStudent', key: B.id, to: 'cgroup02', exercise: 'ex2' }, order, NOW);
+    const root = dataRootWith(info, moved);
+    const run = runTsx(['grader/report.ts', 'ex1'], root);
+    expect(run.status, run.stderr + run.stdout).toBe(0);
+    const rows = await studentsOf(root);
+    expect(rows.get(B.id)).toEqual({ group: 'cgroup01', grade: 90 });
+    expect(rows.get(C.id)).toEqual({ group: 'cgroup02', grade: 70 });
+
+    // Moved from ex1 instead: B was in cgroup02 for ex1.
+    const movedNow = applyRosterOp(fixture(), { op: 'moveStudent', key: B.id, to: 'cgroup02', exercise: 'ex1' }, order, NOW);
+    fs.writeFileSync(path.join(root, 'roster.json'), JSON.stringify(movedNow, null, 2));
+    const again = runTsx(['grader/report.ts', 'ex1'], root);
+    expect(again.status, again.stderr + again.stdout).toBe(0);
+    expect((await studentsOf(root)).get(B.id)).toEqual({ group: 'cgroup02', grade: 70 });
+  });
+
+  test('loadRoster(explicit xlsx) still reads the xlsx when roster.json exists', async ({}, info) => {
+    const root = dataRootWith(info, fixture());
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Sheet1');
+    sheet.addTable({
+      name: 'groups',
+      ref: 'A1',
+      headerRow: true,
+      columns: ['שם קבוצה', 'סיסמה קבוצה', 'שם סטודנט 1', 'ת.ז. סטודנט 1', 'איימל סטודנט 1'].map((name) => ({ name, filterButton: true })),
+      rows: [['cgroup65', 'secret', 'גיא כהן', '301198099', 'NHBH87@gmail.com']],
+    });
+    const xlsx = info.outputPath('groups.xlsx');
+    await workbook.xlsx.writeFile(xlsx);
+    const code = `const r=require('./grader/roster');(async()=>{const x=await r.loadRoster(${JSON.stringify(xlsx)});const d=await r.loadRoster();console.log(JSON.stringify({x:[...x.groups.keys()],d:[...d.groups.keys()],src:r.rosterSource()}))})()`;
+    const run = runTsx(['-e', code], root);
+    expect(run.status, run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout.trim().split('\n').pop()!)).toEqual({ x: ['cgroup65'], d: ['cgroup01', 'cgroup02'], src: 'roster.json' });
   });
 });
