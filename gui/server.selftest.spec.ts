@@ -101,6 +101,106 @@ test.describe('server', () => {
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
+  test('overview counts and next step', async () => {
+    const body = (await (await fetch(`${server.url}/api/overview`)).json()) as { exercises: Record<string, any>[]; rosterSource: string | null };
+    expect(body.rosterSource).toBe('roster.json');
+    const ex1 = body.exercises.find((e) => e.key === 'ex1')!;
+    // One mailed group; two graded results (the ungraded one is not counted); the ungraded and the "looks like last year's" ones need a look.
+    expect(ex1).toMatchObject({ number: 1, hasGrader: true, submitted: 1, graded: 2, checked: 0, next: 'review', publish: '2026-10-29', due: '2026-11-05' });
+    expect(ex1.review).toBeGreaterThanOrEqual(1);
+    expect(ex1.title).toContain('תרגיל 1');
+  });
+
+  test('an exercise without data', async () => {
+    const body = (await (await fetch(`${server.url}/api/overview`)).json()) as { exercises: Record<string, any>[] };
+    expect(body.exercises.map((e) => e.key)).toEqual(['ex1', 'ex2', 'ex3', 'ex4', 'ex5a', 'ex5b']);
+    const ex4 = body.exercises.find((e) => e.key === 'ex4')!;
+    expect(ex4).toMatchObject({ submitted: 0, graded: 0, review: 0, checked: 0, next: 'fetch', hasGrader: false, hints: [] });
+  });
+
+  test('re-run hints', async () => {
+    const manual = path.join(dataRoot, 'manual-submissions', 'ex1');
+    fs.mkdirSync(manual, { recursive: true });
+    fs.writeFileSync(path.join(manual, 'mail-groups.json'), '{}');
+    const groups = path.join(dataRoot, 'submissions', 'ex1', '.groups.json');
+    fs.utimesSync(groups, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    const body = (await (await fetch(`${server.url}/api/overview`)).json()) as { exercises: { key: string; hints: { step: string; reason: string }[] }[] };
+    const hints = body.exercises.find((e) => e.key === 'ex1')!.hints;
+    expect(hints.map((h) => h.step)).toContain('fetch');
+    expect(hints.every((h) => /[\u0590-\u05ff]/.test(h.reason))).toBe(true);
+  });
+
+  test('previews are sandboxed', async () => {
+    const res = await fetch(`${server.url}/preview/ex1/cgroup01/index.html`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toMatch(/^text\/html/);
+    const csp = res.headers.get('content-security-policy')!;
+    expect(csp).toBe('sandbox allow-scripts allow-forms allow-popups allow-modals');
+    expect(csp).not.toContain('allow-same-origin');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    // A bad id or exercise never reaches the file system.
+    expect((await fetch(`${server.url}/preview/ex1/..%2F..%2Fresults/index.html`)).status).toBe(404);
+    expect((await fetch(`${server.url}/preview/ex1/cgroup01/..%2F..%2Fcgroup02/index.html`)).status).toBe(404);
+    expect((await fetch(`${server.url}/preview/exx/cgroup01/index.html`)).status).toBe(404);
+    // No manifest entry: the bare folder has no page to open.
+    expect((await fetch(`${server.url}/preview/ex1/cgroup01/`, { redirect: 'manual' })).status).toBe(404);
+  });
+
+  test('mail texts are served as text', async () => {
+    const res = await fetch(`${server.url}/files/mail/ex1/cgroup01`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(await res.text()).toContain('cgroup01');
+    expect((await fetch(`${server.url}/files/mail/ex1/cgroup99`)).status).toBe(404);
+    expect((await fetch(`${server.url}/files/mail/ex1/..%2Fx`)).status).toBe(404);
+  });
+
+  test('events report a change', async () => {
+    const controller = new AbortController();
+    const res = await fetch(`${server.url}/api/events`, { signal: controller.signal });
+    expect(res.headers.get('content-type')).toMatch(/^text\/event-stream/);
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    const results = path.join(dataRoot, 'results', 'ex1', 'results.json');
+    const touch = setInterval(() => {
+      const t = new Date(Date.now() + Math.random() * 1e6);
+      fs.utimesSync(results, t, t);
+    }, 700);
+    try {
+      const deadline = Date.now() + 5000;
+      // One pending read at a time: a read abandoned by the race would swallow the next chunk.
+      let pending: ReturnType<typeof reader.read> | undefined;
+      while (!text.includes('"what":"results"') && Date.now() < deadline) {
+        pending ??= reader.read();
+        const next = await Promise.race([pending, new Promise<undefined>((r) => setTimeout(r, 500))]);
+        if (!next) continue;
+        pending = undefined;
+        if (next.done) break;
+        text += decoder.decode(next.value);
+      }
+    } finally {
+      clearInterval(touch);
+      controller.abort();
+    }
+    expect(text).toContain('retry: 2000');
+    const event = text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6))).find((e) => e.what === 'results');
+    expect(event).toEqual({ type: 'changed', what: 'results', exercise: 'ex1' });
+  });
+
+  test('the semester page shows a card per exercise', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${server.url}/`);
+    const cards = page.locator('article.card');
+    await expect(cards).toHaveCount(6);
+    await expect(cards.nth(0)).toContainText('הוגשו');
+    await expect(cards.nth(3)).toContainText('אין עדיין נתונים');
+    await expect(cards.nth(3)).toContainText('אין בודק אוטומטי');
+    await expect(cards.nth(0).getByRole('link', { name: 'בדיקה ידנית' })).toHaveAttribute('href', '#/ex/ex1/grades');
+    expect(errors).toEqual([]);
+  });
+
   test('the shell renders RTL with the navigation and routes by hash', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

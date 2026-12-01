@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
-import { resultsDir } from '../grader/paths';
+import { pipeline } from 'node:stream';
+import { findGroup } from '../grader/mail-parse';
+import { resultsDir, submissionsDir, workDir } from '../grader/paths';
+import { loadManifest, manualFolderId } from '../grader/prepare';
 import { exerciseParam, HttpError, type Router } from './http';
 
 const MIME: Record<string, string> = {
@@ -83,8 +86,8 @@ export function serveFile(res: ServerResponse, file: string, opts: { csp?: strin
     return;
   }
   const stream = fs.createReadStream(file);
-  stream.on('error', () => res.destroy());
-  stream.pipe(res);
+  // pipeline closes the file when the download is aborted (a plain pipe would leave it open).
+  pipeline(stream, res, () => {});
 }
 
 /** Content-Disposition for a download: an ASCII fallback name plus the real (e.g. Hebrew) name. */
@@ -112,9 +115,33 @@ export function serveFrom(res: ServerResponse, root: string, rel: string, opts?:
   serveFile(res, real, opts);
 }
 
-/** Read-only file routes over the data folders: `results/<ex>/`. */
+/** A student's page is untrusted: no same-origin access (it can't call the API), but scripts and forms work. */
+const PREVIEW_CSP = 'sandbox allow-scripts allow-forms allow-popups allow-modals';
+
+/** Read-only file routes over the data folders: `results/<ex>/`, the graded copies `.work/<ex>/<id>/` and the mail texts. */
 export function registerFileRoutes(router: Router): void {
   router.add('GET', '/files/results/:ex/*', (_req, res, params) => {
     serveFrom(res, resultsDir(exerciseParam(params.ex)), params['*']);
+  });
+  router.add('GET', '/preview/:ex/:id/*', (_req, res, params) => {
+    const ex = exerciseParam(params.ex);
+    const id = manualFolderId(params.id);
+    if (!id || id !== params.id) throw new HttpError(404, 'אין הגשה כזו');
+    const rel = params['*'];
+    if (!rel) {
+      // The bare folder opens the page the grader opened (the manifest's entry).
+      const entry = loadManifest(ex).find((s) => s.id === id)?.entry;
+      if (!entry) throw new HttpError(404, 'אין דף כניסה להגשה');
+      const to = `/preview/${encodeURIComponent(ex)}/${encodeURIComponent(id)}/${entry.split('/').map(encodeURIComponent).join('/')}`;
+      res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end();
+      return;
+    }
+    serveFrom(res, path.join(workDir(ex), id), rel, { csp: PREVIEW_CSP });
+  });
+  router.add('GET', '/files/mail/:ex/:group', (_req, res, params) => {
+    const ex = exerciseParam(params.ex);
+    if (findGroup(params.group) !== params.group) throw new HttpError(404, 'אין קבוצה כזו');
+    serveFrom(res, path.join(submissionsDir(ex), '.mail'), `${params.group}.txt`, { type: 'text/plain; charset=utf-8' });
   });
 }

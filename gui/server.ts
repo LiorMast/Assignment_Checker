@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../grader/paths';
 import { buildClient } from './bundle';
+import { registerOverviewApi } from './api/overview';
+import { EventHub, watchFiles } from './events';
 import { registerFileRoutes, serveFile } from './files';
 import { checkRequest, HttpError, Router, sendJson } from './http';
 
@@ -22,6 +24,8 @@ export interface AppContext {
   dev: boolean;
   /** The client bundle (built once at startup, or per call with `dev`). */
   client(): Promise<string>;
+  /** The change-event stream open pages listen to. */
+  hub: EventHub;
 }
 
 function registerShellRoutes(router: Router, ctx: AppContext): void {
@@ -83,10 +87,13 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   const dev = !!opts.dev;
   // Built before listening, so a broken client fails the start instead of the first page load.
   const built = dev ? undefined : await buildClient();
-  const ctx: AppContext = { dev, client: dev ? buildClient : async () => built! };
+  const hub = new EventHub();
+  const ctx: AppContext = { dev, client: dev ? buildClient : async () => built!, hub };
   const router = new Router();
   registerShellRoutes(router, ctx);
+  registerOverviewApi(router, hub);
   registerFileRoutes(router);
+  const stopWatching = watchFiles(hub);
 
   const extraHosts = guiHosts();
   const server = http.createServer(requestHandler(router, extraHosts));
@@ -102,6 +109,8 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
     url: `http://${displayHost(opts.host)}:${port}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        stopWatching();
+        hub.close();
         server.close((error) => (error ? reject(error) : resolve()));
         // Long-lived connections (keep-alive, event streams) would keep close() waiting.
         server.closeAllConnections();

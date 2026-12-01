@@ -3,6 +3,7 @@
  * hash router over the page table below. Pages live in gui/client/pages/ and are added to ROUTES.
  */
 import { $, el } from './dom';
+import { semesterPage } from './pages/semester';
 
 /** Renders a page into its own `main` element; may return a cleanup that runs when the route changes. */
 export type Page = (main: HTMLElement, params: Record<string, string>) => void | (() => void) | Promise<void | (() => void)>;
@@ -64,7 +65,7 @@ interface Route {
 
 /** The page table: `:name` matches one segment of the hash path. The first match wins. */
 const ROUTES: Route[] = [
-  { pattern: '/', section: 'semester', page: placeholder('סמסטר', 'כאן יופיעו התרגילים של הסמסטר והציונים של כל הקבוצות.') },
+  { pattern: '/', section: 'semester', page: semesterPage },
   { pattern: '/ex/:ex', section: 'semester', page: (_main, { ex }) => location.replace(`#/ex/${encodeURIComponent(ex)}/steps`) },
   { pattern: '/ex/:ex/:tab', section: 'semester', page: exercisePage },
   { pattern: '/ex/:ex/:tab/:group', section: 'semester', page: exercisePage },
