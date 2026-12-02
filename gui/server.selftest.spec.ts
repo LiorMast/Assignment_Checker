@@ -779,9 +779,12 @@ test.describe('group page api', () => {
     const manualInfo = (await getGroup('cgroup01')).exercises.find((e: { exercise: string }) => e.exercise === 'ex1').manual;
     expect(manualInfo.zip).toBe('הגשה_סופית__1_.zip');
     expect((await hints()).some((h) => h.step === 'grade' && h.group === 'cgroup01')).toBe(true);
-    // A second upload replaces the first: one zip per folder.
+    // A second upload keeps the first; the new zip is the newest (the one the pipeline grades).
+    const older = new Date(Date.now() - 60_000);
+    fs.utimesSync(manual('cgroup01', 'הגשה_סופית__1_.zip'), older, older);
     expect((await upload('cgroup01', 'b', zipBytes())).status).toBe(200);
-    expect(fs.readdirSync(manual('cgroup01'))).toEqual(['b.zip']);
+    expect(fs.readdirSync(manual('cgroup01')).sort()).toEqual(['b.zip', 'הגשה_סופית__1_.zip'].sort());
+    expect(fs.statSync(manual('cgroup01', 'b.zip')).mtimeMs).toBeGreaterThan(fs.statSync(manual('cgroup01', 'הגשה_סופית__1_.zip')).mtimeMs);
     const bad = await upload('cgroup01', 'x.zip', 'hello');
     expect(bad.status).toBe(400);
     expect((await bad.json()).error).toBe('הקובץ אינו zip');

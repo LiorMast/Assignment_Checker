@@ -255,7 +255,7 @@ function manualFixer(ctx: Ctx, x: GroupExercise): HTMLElement {
     { class: 'fix' },
     el('h4', {}, 'הגשה שהוספה ידנית'),
     x.manual?.zip ? el('p', { class: 'sub' }, 'קובץ: ', el('span', { 'data-role': 'manual-zip', class: 'num' }, x.manual.zip)) : null,
-    el('div', { class: 'tools' }, field('העלאת zip (מחליף את הקודם)', file)),
+    el('div', { class: 'tools' }, field('העלאת zip (ה-zip החדש ביותר בתיקייה הוא שנבדק)', file)),
     field('או קישורים של הקבוצה (links.txt)', text),
     el('div', { class: 'tools' }, saveLinks, x.manual ? remove : null),
   );

@@ -114,8 +114,7 @@ export function registerGroupsApi(router: Router, hub: EventHub): void {
     const folder = path.join(manualDir(ex), id);
     // Nothing is written until the whole body arrived, so an aborted upload leaves no partial or temp file.
     writeFileAtomic(path.join(folder, name), bytes);
-    // One zip per folder: an older one would only be a warning at the next run.
-    for (const other of fs.readdirSync(folder)) if (other !== name && other.toLowerCase().endsWith('.zip')) fs.rmSync(path.join(folder, other), { force: true });
+    // Other zips stay: the pipeline grades the newest one in the folder, which is this one.
     sendJson(res, 200, { zip: name });
     hub.broadcast({ type: 'changed', what: 'submissions', exercise: ex });
   });
