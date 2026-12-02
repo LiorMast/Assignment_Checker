@@ -5,7 +5,8 @@
 import { $, el } from './dom';
 import { startJobIndicator } from './job-indicator';
 import { exercisePage as renderExercise } from './pages/exercise';
-import { groupPage, groupsPage } from './pages/groups';
+import { groupPage } from './pages/group';
+import { groupsPage } from './pages/groups';
 import { semesterPage } from './pages/semester';
 
 /** Renders a page into its own `main` element; may return a cleanup that runs when the route changes. */

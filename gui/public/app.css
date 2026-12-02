@@ -394,3 +394,17 @@ main > h1:first-child { margin-bottom: 16px; }
 .import-dialog { width: min(640px, calc(100vw - 32px)); }
 .import-dialog .dlg-foot { grid-template-columns: 1fr auto auto; }
 .tools[hidden] { display: none; }
+
+/* Group page and the submissions tab */
+.students, .fixes { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+.students h2, .fixes h3 { margin: 0; }
+.group-page { display: flex; flex-direction: column; gap: 16px; }
+.fix { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.fix h4 { margin: 0; font-size: 15px; }
+.fix textarea { width: 100%; }
+.flags-list { margin: 0; padding-inline-start: 18px; font-size: 14px; }
+.card details summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+.table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; font-size: 14px; }
+.table th, .table td { padding: 8px 10px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.table th { color: var(--muted); font-weight: 600; }
+.card .top { margin-bottom: 0; }

@@ -694,3 +694,141 @@ test.describe('roster api input checks', () => {
     expect(fs.existsSync(rosterJson())).toBe(false);
   });
 });
+
+test.describe('group page api', () => {
+  test.describe.configure({ mode: 'default' });
+  let server: TestServer;
+  let dataRoot: string;
+  const manual = (...parts: string[]) => path.join(dataRoot, 'manual-submissions', 'ex1', ...parts);
+  const JSON_HEADERS = { 'X-Grader': '1', 'Content-Type': 'application/json' };
+  const put = (route: string, body: unknown) => fetch(`${server.url}/api/exercises/ex1/${route}`, { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify(body) });
+  const hints = async (): Promise<{ step: string; group?: string }[]> =>
+    ((await (await fetch(`${server.url}/api/overview`)).json()).exercises as { key: string; hints: { step: string; group?: string }[] }[]).find((e) => e.key === 'ex1')!.hints;
+  const getGroup = async (group: string) => (await fetch(`${server.url}/api/groups/${group}`)).json();
+  const zipBytes = () => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('rest of a zip')]);
+  const upload = (id: string, name: string, body: Uint8Array | string) =>
+    fetch(`${server.url}/api/exercises/ex1/manual/${id}/zip?name=${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      headers: { 'X-Grader': '1', 'Content-Type': 'application/zip' },
+      body: body as BodyInit,
+    });
+
+  test.beforeAll(async () => {
+    dataRoot = makeDataRoot(test.info().outputPath('data'));
+    server = await startTestServer(dataRoot);
+  });
+  test.afterAll(async () => {
+    await server?.stop();
+  });
+
+  test('group detail across exercises', async () => {
+    const detail = await getGroup('cgroup01');
+    expect(detail.group).toBe('cgroup01');
+    expect(detail.students.map((s: { id: string }) => s.id)).toEqual(['111111118', '222222226']);
+    const ex1 = detail.exercises.find((e: { exercise: string }) => e.exercise === 'ex1');
+    expect(typeof ex1.grade).toBe('number');
+    expect(ex1.record.late).toBe(true);
+    expect(ex1.hasMail).toBe(true);
+    expect(ex1.preview).toBe('/preview/ex1/cgroup01/');
+    expect(ex1.screenshot).toBe('/files/results/ex1/screenshots/cgroup01.jpg');
+    expect(ex1.members.map((s: { id: string }) => s.id)).toEqual(['111111118', '222222226']);
+    expect(detail.exercises.length).toBeGreaterThan(1);
+    // The ungraded group has a result but no grade.
+    expect((await getGroup('cgroup02')).exercises.find((e: { exercise: string }) => e.exercise === 'ex1').grade).toBeNull();
+    expect((await fetch(`${server.url}/api/groups/nonsense`)).status).toBe(404);
+    expect((await fetch(`${server.url}/api/groups/222222226`)).status).toBe(200);
+  });
+
+  test('split students', async () => {
+    const res = await put('group-members', { group: 'cgroup01', keep: ['111111118'] });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(manual('group-members.json'), 'utf8'))).toEqual({ cgroup01: ['111111118'] });
+    const ex1 = (await getGroup('cgroup01')).exercises.find((e: { exercise: string }) => e.exercise === 'ex1');
+    expect(ex1.keep).toEqual(['111111118']);
+    expect(ex1.members.map((s: { id: string }) => s.id)).toEqual(['111111118']);
+    // B is a group of their own now.
+    const apart = (await getGroup('222222226')).exercises.find((e: { exercise: string }) => e.exercise === 'ex1');
+    expect(apart.members.map((s: { id: string }) => s.id)).toEqual(['222222226']);
+    expect((await put('group-members', { group: 'cgroup01', keep: ['333333334'] })).status).toBe(400);
+    expect((await put('group-members', { group: 'cgroup01', keep: [] })).status).toBe(400);
+    expect((await put('group-members', { group: '../x', keep: ['111111118'] })).status).toBe(400);
+    // Another exercise is not touched.
+    expect(fs.existsSync(path.join(dataRoot, 'manual-submissions', 'ex2', 'group-members.json'))).toBe(false);
+    // null removes the entry and the emptied file.
+    expect((await put('group-members', { group: 'cgroup01', keep: null })).status).toBe(200);
+    expect(fs.existsSync(manual('group-members.json'))).toBe(false);
+  });
+
+  test('mail senders', async () => {
+    expect((await put('mail-groups', { address: 'X@Y.com', group: 'cgroup02' })).status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(manual('mail-groups.json'), 'utf8'))).toEqual({ 'x@y.com': 'cgroup02' });
+    expect((await hints()).some((h) => h.step === 'fetch')).toBe(true);
+    const ex1 = (await getGroup('cgroup02')).exercises.find((e: { exercise: string }) => e.exercise === 'ex1');
+    expect(ex1.senders).toEqual(['x@y.com']);
+    expect((await put('mail-groups', { address: 'not an address', group: 'cgroup02' })).status).toBe(400);
+    expect((await put('mail-groups', { address: 'a@b.com', group: 'nope' })).status).toBe(400);
+    expect((await put('mail-groups', { address: ' x@Y.com ', group: null })).status).toBe(200);
+    expect(fs.existsSync(manual('mail-groups.json'))).toBe(false);
+  });
+
+  test('zip upload with a Hebrew name and spaces', async () => {
+    const res = await upload('cgroup01', 'הגשה סופית (1).zip', zipBytes());
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(manual('cgroup01', 'הגשה_סופית__1_.zip'))).toBe(true);
+    expect((await res.json()).zip).toBe('הגשה_סופית__1_.zip');
+    const manualInfo = (await getGroup('cgroup01')).exercises.find((e: { exercise: string }) => e.exercise === 'ex1').manual;
+    expect(manualInfo.zip).toBe('הגשה_סופית__1_.zip');
+    expect((await hints()).some((h) => h.step === 'grade' && h.group === 'cgroup01')).toBe(true);
+    // A second upload replaces the first: one zip per folder.
+    expect((await upload('cgroup01', 'b', zipBytes())).status).toBe(200);
+    expect(fs.readdirSync(manual('cgroup01'))).toEqual(['b.zip']);
+    const bad = await upload('cgroup01', 'x.zip', 'hello');
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toBe('הקובץ אינו zip');
+    expect((await upload('..%2F', 'x.zip', zipBytes())).status).toBe(400);
+    expect((await upload('cgroup01x', 'x.zip', zipBytes())).status).toBe(400);
+    expect((await upload('222222226', '../../evil.zip', zipBytes())).status).toBe(200);
+    expect(fs.readdirSync(manual('222222226'))).toEqual(['_.._evil.zip']);
+  });
+
+  test('an aborted upload leaves no temp file', async () => {
+    const folder = manual('cgroup02');
+    await new Promise<void>((resolve) => {
+      const req = http.request(`${server.url}/api/exercises/ex1/manual/cgroup02/zip?name=big.zip`, {
+        method: 'PUT',
+        headers: { 'X-Grader': '1', 'Content-Type': 'application/zip', 'Content-Length': 5_000_000 },
+      });
+      req.on('error', () => resolve());
+      req.write(Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(100_000)]), () => setTimeout(() => req.destroy(), 100));
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const left = fs.existsSync(folder) ? fs.readdirSync(folder) : [];
+    expect(left.filter((f) => f.endsWith('.tmp') || f.endsWith('.zip'))).toEqual([]);
+  });
+
+  test('links.txt and delete', async () => {
+    expect((await put('manual/cgroup03/links', { text: 'https://proj.ruppin.ac.il/cgroup03/a.zip' })).status).toBe(200);
+    expect(fs.readFileSync(manual('cgroup03', 'links.txt'), 'utf8')).toContain('cgroup03/a.zip');
+    expect((await hints()).some((h) => h.step === 'fetch' && h.group === 'cgroup03')).toBe(true);
+    const del = (id: string) => fetch(`${server.url}/api/exercises/ex1/manual/${id}`, { method: 'DELETE', headers: { 'X-Grader': '1' } });
+    expect((await del('cgroup03')).status).toBe(200);
+    expect(fs.existsSync(manual('cgroup03'))).toBe(false);
+    expect((await del('cgroup03')).status).toBe(404);
+    // Names that are not a group or a student ID never reach the file system.
+    expect((await del('..%2F')).status).toBe(400);
+    expect((await del('..%2F..%2Fresults')).status).toBe(400);
+    expect(fs.existsSync(path.join(dataRoot, 'manual-submissions', 'ex1'))).toBe(true);
+    expect(fs.existsSync(path.join(dataRoot, 'results', 'ex1', 'results.json'))).toBe(true);
+    // A raw "/.." never matches a route.
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request(`${server.url}/api/exercises/ex1/manual/..`, { method: 'DELETE', headers: { 'X-Grader': '1' } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    expect([400, 404]).toContain(status);
+    expect(fs.existsSync(path.join(dataRoot, 'manual-submissions', 'ex1'))).toBe(true);
+  });
+});

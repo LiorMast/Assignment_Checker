@@ -1,10 +1,10 @@
-/** The groups page: the roster list, the import from groups.xlsx (with a diff), and a group's students (move between groups). */
+/** The groups page: the roster list and the import from groups.xlsx (with a diff). A group's own page is group.ts. */
 import type { RosterDiffItem, RosterGroup } from '../../../grader/roster-file';
 import { api } from '../api';
 import { el, toast } from '../dom';
 import { onEvent } from '../events';
 
-interface RosterState {
+export interface RosterState {
   source: 'roster.json' | 'groups.xlsx' | null;
   current: RosterGroup[];
   xlsxNewer: boolean;
@@ -19,10 +19,10 @@ interface Preview {
 }
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function exerciseSelect(state: RosterState, label: string): HTMLLabelElement {
-  const select = el('select', { class: 'field', name: 'exercise' }, state.order.map((ex) => el('option', { value: ex, selected: ex === state.defaultExercise }, ex)));
+export function exerciseSelect(state: RosterState, label: string, name = 'exercise'): HTMLLabelElement {
+  const select = el('select', { class: 'field', name }, state.order.map((ex) => el('option', { value: ex, selected: ex === state.defaultExercise }, ex)));
   return el('label', { class: 'opt' }, label, select);
 }
 
@@ -160,51 +160,5 @@ export async function groupsPage(main: HTMLElement): Promise<() => void> {
   await reload();
   return onEvent('changed', (e) => {
     if (e.what === 'roster') void reload().catch(() => {});
-  });
-}
-
-/** A group's students, each with a form to move them to another group from a chosen exercise. */
-export async function groupPage(main: HTMLElement, { group: name }: Record<string, string>): Promise<() => void> {
-  document.title = `${name} · לוח בקרה`;
-  const body = el('div');
-  main.append(el('h1', {}, name), el('p', { class: 'sub' }, el('a', { href: '#/groups' }, 'חזרה לקבוצות')), body);
-  let state: RosterState;
-  const draw = () => {
-    const group = state.current.find((g) => g.group === name);
-    if (!group) {
-      body.replaceChildren(el('p', { class: 'error', role: 'alert' }, `הקבוצה ${name} אינה ברשימה`));
-      return;
-    }
-    const others = state.current.filter((g) => g.group !== name);
-    body.replaceChildren(
-      el(
-        'div',
-        { class: 'cards' },
-        group.students.map((s) => {
-          const target = el('select', { class: 'field', name: 'to', 'aria-label': 'העברה לקבוצה' }, others.map((g) => el('option', { value: g.group }, g.group)));
-          const exercise = exerciseSelect(state, 'החל מתרגיל');
-          const move = el('button', { class: 'btn small', type: 'button' }, 'העבר');
-          move.addEventListener('click', async () => {
-            move.disabled = true;
-            try {
-              state = await api<RosterState>('POST', '/api/roster/ops', {
-                ops: [{ op: 'moveStudent', key: s.id || `name:${s.name}`, to: target.value, exercise: exercise.querySelector('select')!.value }],
-              });
-              toast(`${s.name || s.id} הועבר/ה`);
-              draw();
-            } catch (e) {
-              toast(errorText(e));
-              move.disabled = false;
-            }
-          });
-          return el('article', { class: 'card', 'data-id': s.id }, el('h2', {}, s.name || s.id), el('p', { class: 'sub' }, `${s.id} · ${s.email}`), others.length ? el('div', { class: 'tools' }, target, exercise, move) : null);
-        }),
-      ),
-    );
-  };
-  state = await api<RosterState>('GET', '/api/roster');
-  draw();
-  return onEvent('changed', (e) => {
-    if (e.what === 'roster') void api<RosterState>('GET', '/api/roster').then((s) => ((state = s), draw()), () => {});
   });
 }

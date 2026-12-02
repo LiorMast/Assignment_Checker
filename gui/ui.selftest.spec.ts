@@ -499,3 +499,91 @@ test.describe('groups page', () => {
     await expect(dialog.locator('select[name="exercise"]')).toHaveValue('ex2');
   });
 });
+
+test.describe('group page', () => {
+  const servers: TestServer[] = [];
+  test.afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => s.stop()));
+  });
+
+  test('hand-added zip', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const server = await startTestServer(root);
+    servers.push(server);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${server.url}/#/groups/cgroup01`);
+    const block = page.locator('[data-ex="ex1"]');
+    await expect(block).toBeVisible();
+    // What came in: the grade, the late mark and the violation, the students, the comments, the screenshot.
+    await expect(block).toContainText('הוגש באיחור');
+    await expect(block.locator('[data-role="grade"]')).toHaveText(/\d/);
+    await expect(page.getByText('אביב אלון').first()).toBeVisible();
+    await expect(block.locator('img[src="/files/results/ex1/screenshots/cgroup01.jpg"]')).toHaveCount(1);
+    await block.locator('details.mail summary').click();
+    await expect(block.locator('details.mail pre')).toContainText('מצורפת ההגשה של cgroup01');
+    await expect(block.getByRole('link', { name: 'עריכה בציונים' })).toHaveAttribute('href', '#/ex/ex1/grades/cgroup01');
+
+    // Upload a zip with a Hebrew name through the file input.
+    await block.locator('input[type=file][name="zip"]').setInputFiles({
+      name: 'הגשה סופית (1).zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('zip body')]),
+    });
+    await expect(block.locator('[data-role="manual-zip"]')).toHaveText('הגשה_סופית__1_.zip');
+    await expect(block.getByRole('button', { name: 'בדיקה של cgroup01' })).toBeVisible();
+    expect(fs.existsSync(path.join(root, 'manual-submissions', 'ex1', 'cgroup01', 'הגשה_סופית__1_.zip'))).toBe(true);
+
+    // Students graded apart (the saved file and the mark on the block), then a mail sender.
+    await block.locator('input[data-keep="222222226"]').uncheck();
+    await block.getByRole('button', { name: 'שמירת חברי הקבוצה' }).click();
+    await expect(block.getByText('שונים מהרשימה הנוכחית')).toBeVisible();
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'manual-submissions', 'ex1', 'group-members.json'), 'utf8'))).toEqual({ cgroup01: ['111111118'] });
+    await block.locator('input[name="sender"]').fill('Someone@Example.com');
+    await block.getByRole('button', { name: 'הוספת שולח' }).click();
+    await expect(block.locator('[data-sender="someone@example.com"]')).toBeVisible();
+
+    // Delete the hand-added submission.
+    page.once('dialog', (d) => void d.accept());
+    await block.getByRole('button', { name: 'מחיקת ההגשה הידנית' }).click();
+    await expect(block.locator('[data-role="manual-zip"]')).toHaveCount(0);
+    expect(fs.existsSync(path.join(root, 'manual-submissions', 'ex1', 'cgroup01'))).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('the roster editor edits, adds and removes students', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const server = await startTestServer(root);
+    servers.push(server);
+    await page.goto(`${server.url}/#/groups/cgroup02`);
+    const roster = () => JSON.parse(fs.readFileSync(path.join(root, 'roster.json'), 'utf8')).groups.find((g: { group: string }) => g.group === 'cgroup02').students;
+    const card = page.locator('article[data-id="333333334"]');
+    await card.locator('input[name="email"]').fill('New@Example.com');
+    await card.getByRole('button', { name: 'שמירת פרטים' }).click();
+    await expect.poll(() => roster()[0].email).toBe('new@example.com');
+    const add = page.locator('[data-role="add-student"]');
+    await add.locator('input[name="name"]').fill('דנה דגן');
+    await add.locator('input[name="id"]').fill('555555552');
+    await add.getByRole('button', { name: 'הוספת סטודנט' }).click();
+    await expect(page.locator('article[data-id="555555552"]')).toBeVisible();
+    page.once('dialog', (d) => void d.accept());
+    await page.locator('article[data-id="555555552"]').getByRole('button', { name: 'הסרה' }).click();
+    await expect(page.locator('article[data-id="555555552"]')).toHaveCount(0);
+    expect(roster().map((s: { id: string }) => s.id)).toEqual(['333333334']);
+  });
+
+  test('the submissions tab lists the groups', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    fs.mkdirSync(path.join(root, 'manual-submissions', 'ex1', 'cgroup05'), { recursive: true });
+    const server = await startTestServer(root);
+    servers.push(server);
+    await page.goto(`${server.url}/#/ex/ex1/submissions`);
+    const row = page.locator('tr[data-group="cgroup01"]');
+    await expect(row).toContainText('באיחור');
+    await expect(row).toContainText('הוגש באיחור (06.11.2026, 11:30)');
+    await row.getByRole('link', { name: 'cgroup01' }).click();
+    await expect(page).toHaveURL(/#\/groups\/cgroup01$/);
+    await page.goBack();
+    await expect(page.locator('tr[data-group="cgroup05"]')).toContainText('ידנית');
+  });
+});

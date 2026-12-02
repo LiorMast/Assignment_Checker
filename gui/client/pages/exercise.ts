@@ -2,6 +2,7 @@
 import { el } from '../dom';
 import { renderGradesTab } from '../grades/page';
 import { stepsPage } from './steps';
+import { submissionsTab } from './submissions';
 
 export const EXERCISE_TABS = [
   { key: 'steps', label: 'שלבים' },
@@ -23,7 +24,7 @@ const pending =
 const TAB_PAGES: Record<string, TabPage> = {
   steps: stepsPage,
   grades: renderGradesTab,
-  submissions: pending('הגשות'),
+  submissions: submissionsTab,
   reports: pending('דוחות'),
 };
 

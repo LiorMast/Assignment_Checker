@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ROOT } from '../grader/paths';
 import { buildClient } from './bundle';
 import { registerGradesApi } from './api/grades';
+import { registerGroupsApi } from './api/groups';
 import { registerJobsApi } from './api/jobs';
 import { registerOverviewApi } from './api/overview';
 import { registerRosterApi } from './api/roster';
@@ -102,6 +103,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
   registerRosterApi(router, hub);
+  registerGroupsApi(router, hub);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);
 

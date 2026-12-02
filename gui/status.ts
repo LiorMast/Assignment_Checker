@@ -3,11 +3,12 @@ import path from 'node:path';
 import { exercises } from '../exercises/registry';
 import { applyEdits, loadEdits } from '../grader/edits';
 import { gradeOf } from '../grader/grade';
-import { groupsFile, manualDir, resultsDir, submissionsDir } from '../grader/paths';
+import { groupsFile, manualDir, resultsDir, submissionsDir, workDir } from '../grader/paths';
 import { manualFolderId } from '../grader/prepare';
-import { ROSTER_JSON } from '../grader/roster';
+import { findGroup } from '../grader/mail-parse';
+import { loadExerciseRoster, loadRoster, loadRosterFile, ROSTER_JSON, type RosterStudent } from '../grader/roster';
 import { loadSchedule } from '../grader/schedule';
-import type { StudentResult } from '../grader/types';
+import type { GroupRecord, StudentResult } from '../grader/types';
 
 /** Why a step should be run again (Hebrew, shown on the exercise's card). */
 export interface Hint {
@@ -120,7 +121,7 @@ export function rerunHints(exercise: string): Hint[] {
   return hints;
 }
 
-function readResults(exercise: string): StudentResult[] {
+export function readResults(exercise: string): StudentResult[] {
   const results = readJson<StudentResult[]>(path.join(resultsDir(exercise), 'results.json'));
   if (!Array.isArray(results)) return [];
   // A damaged row (null, no id) is dropped; missing lists count as empty.
@@ -201,3 +202,124 @@ export function exerciseOverview(key: string): ExerciseOverview {
 }
 
 export const overview = (): ExerciseOverview[] => exerciseKeys().map(exerciseOverview);
+
+export interface GroupExercise {
+  exercise: string;
+  title: string;
+  /** The group's students in this exercise (roster history and students graded apart applied). */
+  members: RosterStudent[];
+  /** The applied result (hand edits included). */
+  result?: StudentResult;
+  /** null: the submission has a result but no grade (not graded). */
+  grade?: number | null;
+  /** The group's record in .groups.json. */
+  record?: GroupRecord;
+  manual?: { zip?: string; links?: string };
+  hasMail: boolean;
+  /** URL of the graded copy, when there is one. */
+  preview?: string;
+  /** URL of the screenshot, when there is one. */
+  screenshot?: string;
+  /** group-members.json: the students who keep the group's submission. */
+  keep?: string[];
+  /** mail-groups.json addresses that point to this group. */
+  senders: string[];
+}
+
+export interface GroupDetail {
+  group: string;
+  students: RosterStudent[];
+  exercises: GroupExercise[];
+}
+
+const isStudentId = (text: string) => /^\d{8,9}$/.test(text);
+
+/** A group name as `findGroup` writes it, or a student ID (a student graded apart is a group of their own). */
+export const isGroupParam = (text: string) => findGroup(text) === text || isStudentId(text);
+
+function newestZip(folder: string): string | undefined {
+  return zipsIn(folder)
+    .map((name) => ({ name, time: mtime(path.join(folder, name)) }))
+    .sort((a, b) => b.time - a.time)[0]?.name;
+}
+
+function screenshotOf(exercise: string, id: string, result?: StudentResult): string | undefined {
+  const dir = path.join(resultsDir(exercise), 'screenshots');
+  let file = result?.screenshot && fs.existsSync(path.join(dir, result.screenshot)) ? result.screenshot : undefined;
+  if (!file) {
+    try {
+      file = fs.readdirSync(dir).find((f) => f.startsWith(`${id}.`));
+    } catch {
+      /* no screenshots */
+    }
+  }
+  return file && `/files/results/${encodeURIComponent(exercise)}/screenshots/${encodeURIComponent(file)}`;
+}
+
+/** The group's students now: roster.json (else groups.xlsx); for a student ID, that student alone. */
+async function currentStudents(group: string): Promise<RosterStudent[]> {
+  const file = loadRosterFile();
+  const groups = file ? file.groups.map((g) => [g.group, g.students] as const) : [...((await loadRoster())?.groups ?? [])];
+  if (isStudentId(group)) return groups.flatMap(([, students]) => students).filter((s) => s.id === group);
+  return [...(groups.find(([name]) => name === group)?.[1] ?? [])];
+}
+
+/** One group across every exercise: what came in, how it was graded and which fixes were made. */
+export async function groupDetail(group: string): Promise<GroupDetail> {
+  const exercisesOut: GroupExercise[] = [];
+  for (const key of exerciseKeys()) {
+    let members: RosterStudent[] = [];
+    try {
+      members = (await loadExerciseRoster(key, () => {}))?.groups.get(group) ?? [];
+    } catch {
+      /* unreadable roster or group-members.json: no members shown */
+    }
+    const result = readResults(key).find((r) => (r.group ?? r.id) === group);
+    const record = readJson<Record<string, GroupRecord>>(groupsFile(key))?.[group];
+    const folder = path.join(manualDir(key), group);
+    const zip = newestZip(folder);
+    let links: string | undefined;
+    try {
+      links = fs.readFileSync(path.join(folder, 'links.txt'), 'utf8');
+    } catch {
+      /* no links.txt */
+    }
+    const keep = readJson<Record<string, string[]>>(path.join(manualDir(key), 'group-members.json'))?.[group];
+    const senders = Object.entries(readJson<Record<string, string>>(path.join(manualDir(key), 'mail-groups.json')) ?? {})
+      .filter(([, g]) => g === group)
+      .map(([address]) => address);
+    exercisesOut.push({
+      exercise: key,
+      title: exercises[key]?.title ?? loadSchedule().find((e) => e.key === key)?.title ?? key,
+      members,
+      ...(result ? { result, grade: result.graded ? (gradeOf(result) ?? null) : null } : {}),
+      ...(record ? { record } : {}),
+      ...(zip || links !== undefined ? { manual: { ...(zip ? { zip } : {}), ...(links !== undefined ? { links } : {}) } } : {}),
+      hasMail: fs.existsSync(path.join(submissionsDir(key), '.mail', `${group}.txt`)),
+      ...(fs.existsSync(path.join(workDir(key), group)) ? { preview: `/preview/${encodeURIComponent(key)}/${encodeURIComponent(group)}/` } : {}),
+      ...(screenshotOf(key, group, result) ? { screenshot: screenshotOf(key, group, result) } : {}),
+      ...(Array.isArray(keep) ? { keep } : {}),
+      senders,
+    });
+  }
+  return { group, students: await currentStudents(group), exercises: exercisesOut };
+}
+
+export interface SubmissionRow {
+  group: string;
+  /** The mail record in .groups.json; none for a hand-added folder without a mail. */
+  record?: GroupRecord;
+  /** manual-submissions/<ex>/<group>/ exists. */
+  manual: boolean;
+}
+
+/** One row per mail record, then the hand-added folders that have none. */
+export function submissionRows(exercise: string): SubmissionRow[] {
+  const records = readJson<Record<string, GroupRecord>>(groupsFile(exercise)) ?? {};
+  const folders = new Set(manualFolders(exercise));
+  const rows: SubmissionRow[] = Object.keys(records)
+    .sort()
+    .map((group) => ({ group, record: records[group], manual: folders.has(group) }));
+  for (const group of [...folders].sort()) if (!(group in records)) rows.push({ group, manual: true });
+  return rows;
+}
