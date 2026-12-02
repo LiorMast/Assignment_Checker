@@ -4,7 +4,7 @@ import type { ExcelChanges } from '../../../grader/excel-import';
 import { diffEdits, stableJson, type EditsPatch } from '../../shared/edits-patch';
 import { api, ApiError } from '../api';
 import { toast } from '../dom';
-import type { GradesBase, GradesModel } from './model';
+import { prune, type GradesBase, type GradesModel } from './model';
 
 /** What grades.xlsx looks like on the server: open in Excel, and what was changed there (null: nothing). */
 export interface ExcelState {
@@ -34,6 +34,8 @@ export interface SyncHooks {
 const SAVE_DELAY_MS = 800;
 const RETRY_MS = 5000;
 const SECTIONS = ['groups', 'comments'] as const;
+/** Refused patches in a row before saving gives up (another writer keeps changing the same keys). */
+const MAX_CONFLICT_ROUNDS = 5;
 
 const messageOf = (error: unknown) => (error instanceof ApiError ? error.message : 'שגיאה לא צפויה');
 
@@ -111,6 +113,7 @@ export class GradesSync {
   }
 
   private async saveLoop(): Promise<void> {
+    let conflictRounds = 0;
     for (;;) {
       const diff = diffEdits(this.lastSaved, this.model.edits);
       if (!diff) return;
@@ -123,11 +126,17 @@ export class GradesSync {
         this.onStatus('saved', 'נשמר');
       } catch (error) {
         const conflicts = error instanceof ApiError && error.status === 409 ? (error.data as { conflicts?: EditsPatch } | undefined)?.conflicts : undefined;
-        if (conflicts) {
-          // The server refused the whole patch: its values for these keys win, the other keys are sent again.
-          const { text, count } = keysText(conflicts);
-          this.applyServer(conflicts, `${text} ${count === 1 ? 'שונתה' : 'שונו'} במכשיר אחר – ${count === 1 ? 'נטענה' : 'נטענו'} מחדש`);
-          this.onStatus('conflict', `${text} ${count === 1 ? 'שונתה' : 'שונו'} במכשיר אחר`);
+        if (conflicts && ++conflictRounds <= MAX_CONFLICT_ROUNDS) {
+          // The server refused the whole patch. Its stored values become the base the next patch is checked
+          // against; where they mean something else than what this page knew, they also win in the model.
+          // The keys that didn't conflict (and a key stored in another form only) are sent again.
+          const changes = this.meaningful(conflicts, this.lastSaved);
+          this.setKnown(conflicts);
+          if (changes) {
+            const { text, count } = keysText(changes);
+            this.applyServer(changes, `${text} ${count === 1 ? 'שונתה' : 'שונו'} במכשיר אחר – ${count === 1 ? 'נטענה' : 'נטענו'} מחדש`);
+            this.onStatus('conflict', `${text} ${count === 1 ? 'שונתה' : 'שונו'} במכשיר אחר`);
+          }
           continue;
         }
         const retry = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
@@ -145,6 +154,17 @@ export class GradesSync {
    */
   private applyServer(values: EditsPatch, message: string): void {
     this.model.replaceKeys(values);
+    this.setKnown(values);
+    const hadHistory = this.model.undoStack.length > 0 || this.model.redoStack.length > 0;
+    this.model.undoStack = [];
+    this.model.redoStack = [];
+    if (this.disposed) return;
+    toast(hadHistory ? `${message} · אי אפשר לבטל שינויים מלפני הטעינה` : message);
+    this.hooks.redraw();
+  }
+
+  /** Records server values (as stored) in `lastSaved`, the base the server checks the next patch against. */
+  private setKnown(values: EditsPatch): void {
     for (const section of SECTIONS) {
       for (const [key, value] of Object.entries(values[section] ?? {})) {
         const target = ((this.lastSaved as unknown as Record<string, Record<string, unknown>>)[section] ??= {});
@@ -152,12 +172,28 @@ export class GradesSync {
         else target[key] = structuredClone(value);
       }
     }
-    const hadHistory = this.model.undoStack.length > 0 || this.model.redoStack.length > 0;
-    this.model.undoStack = [];
-    this.model.redoStack = [];
-    if (this.disposed) return;
-    toast(hadHistory ? `${message} · אי אפשר לבטל שינויים מלפני הטעינה` : message);
-    this.hooks.redraw();
+  }
+
+  /** A group's or comment's edits as JSON after pruning: two stored forms with the same meaning give the same text. */
+  private meaning(section: (typeof SECTIONS)[number], key: string, value: unknown): string {
+    const one = { version: 1, [section]: value === null || value === undefined ? {} : { [key]: structuredClone(value) } } as GradeEdits;
+    prune(one, this.model.base);
+    return stableJson((one[section] as Record<string, unknown> | undefined)?.[key] ?? null);
+  }
+
+  /**
+   * The keys of `values` whose meaning differs from what `known` holds for them. Key order, empty lists or
+   * a no-op flag entry are not changes: the echo of this page's own save never counts as another device's.
+   */
+  private meaningful(values: EditsPatch, known: GradeEdits): EditsPatch | undefined {
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const section of SECTIONS) {
+      for (const [key, value] of Object.entries(values[section] ?? {})) {
+        const before = (known[section] as Record<string, unknown> | undefined)?.[key] ?? null;
+        if (this.meaning(section, key, value) !== this.meaning(section, key, before)) (out[section] ??= {})[key] = value;
+      }
+    }
+    return out.groups || out.comments ? (out as EditsPatch) : undefined;
   }
 
   /** The server's edits changed (`changed: edits`): loaded now, or after this page's save. */
@@ -240,11 +276,14 @@ export class GradesSync {
   private takeEdits(edits: GradeEdits): void {
     this.remoteEdits = false;
     const diff = diffEdits(this.lastSaved, edits);
-    if (!diff) return;
+    // Compared by meaning, so the server's stored form of this page's own save is no change. A key stored in
+    // another form only keeps its known base: a patch on it that is refused for that is sent again (saveLoop).
+    const changes = diff && this.meaningful(diff.patch, this.lastSaved);
+    if (!changes) return;
     const excel = this.excelImport;
     if (excel) excel.applied = true;
-    const { text, count } = keysText(diff.patch);
-    this.applyServer(diff.patch, excel ? 'השינויים מ-Excel יובאו' : `${text} ${count === 1 ? 'שונתה' : 'שונו'} במכשיר אחר – ${count === 1 ? 'נטענה' : 'נטענו'} מחדש`);
+    const { text, count } = keysText(changes);
+    this.applyServer(changes, excel ? 'השינויים מ-Excel יובאו' : `${text} ${count === 1 ? 'שונתה' : 'שונו'} במכשיר אחר – ${count === 1 ? 'נטענה' : 'נטענו'} מחדש`);
     // The server's values may not be in the pruned form this page saves: saving brings the file in line.
     if (this.dirty()) this.changed();
   }

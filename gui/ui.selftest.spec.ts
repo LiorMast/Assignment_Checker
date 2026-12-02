@@ -44,6 +44,28 @@ function readEdits(root: string): GradeEdits | undefined {
 }
 const writeResults = (root: string, results: StudentResult[]) => fs.writeFileSync(path.join(root, 'results', 'ex1', 'results.json'), JSON.stringify(results, null, 2));
 
+/** Another device's save: grade-edits.json written whole (temp file, then rename, as the server does). */
+function writeEdits(root: string, edits: GradeEdits): void {
+  const file = editsFile(root);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(edits, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+/** Records every toast the page shows (each disappears after 2.6 s); call before page.goto. */
+async function recordToasts(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const seen: string[] = ((window as unknown as { toasts: string[] }).toasts = []);
+    new MutationObserver((records) => {
+      for (const r of records) {
+        if ((r.target as Element).id === 'toast' && r.addedNodes.length) seen.push(r.addedNodes[0].textContent ?? '');
+      }
+    }).observe(document, { subtree: true, childList: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { toasts: string[] }).toasts);
+}
+const fromAnotherDevice = (toasts: string[]) => toasts.filter((t) => t.includes('במכשיר אחר'));
+
 test.describe('grades tab', () => {
   test('edits made in the page are saved and applied', async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
@@ -250,6 +272,151 @@ test.describe('grades tab', () => {
       await expect(field('cgroup01', `pts-${no('BOX_NO_LIST')}`)).toHaveCount(0);
       await expect(field('cgroup01', `toggle-${no('BOX_NO_LIST')}`)).toHaveText('החזרה');
       expect(readEdits(root)?.groups?.cgroup01?.flags?.[no('BOX_NO_LIST')]).toBeNull();
+      expect(errors).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test('an edit saved on another device is loaded, and the undo history is cleared', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const server = await startTestServer(root);
+    try {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const toasts = await recordToasts(page);
+      const { item, change } = gradesTab(page);
+      await page.goto(`${server.url}/#/ex/ex1/grades/cgroup01`);
+      await change('cgroup01', 'grade', '88');
+      await expect.poll(() => readEdits(root)?.groups?.cgroup01?.grade, { timeout: 10_000 }).toBe(88);
+      await expect(page.locator('#undo')).toBeEnabled();
+
+      // Another device gives 444444442 a grade; the file watcher reports it.
+      writeEdits(root, { ...readEdits(root)!, groups: { ...readEdits(root)!.groups, '444444442': { grade: 70 } } });
+      await expect(item('444444442').locator('.grade')).toHaveText('70', { timeout: 10_000 });
+      await expect(item('cgroup01').locator('.grade')).toHaveText('88');
+      // Undoing would put the value from before the load back: the history is gone, and the toast says so.
+      await expect(page.locator('#undo')).toBeDisabled();
+      expect(fromAnotherDevice(await toasts())).toEqual(['444444442 שונתה במכשיר אחר – נטענה מחדש · אי אפשר לבטל שינויים מלפני הטעינה']);
+      expect(errors).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test('a refused save: the server value wins for that group, the other changes are saved', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const server = await startTestServer(root);
+    let release = () => {};
+    try {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const toasts = await recordToasts(page);
+      const { item, change } = gradesTab(page);
+      // The first save is held on its way, so another device's save of the same group gets there first.
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const bodies: { patch: GradeEdits; base: GradeEdits }[] = [];
+      await page.route('**/api/exercises/ex1/edits', async (route) => {
+        bodies.push(route.request().postDataJSON());
+        if (bodies.length === 1) await released;
+        await route.continue();
+      });
+
+      await page.goto(`${server.url}/#/ex/ex1/grades/cgroup01`);
+      await change('cgroup01', 'grade', '88');
+      await expect.poll(() => bodies.length).toBe(1);
+      await item('444444442').locator('.head').click();
+      await change('444444442', 'grade', '77');
+      writeEdits(root, { version: 1, groups: { cgroup01: { grade: 60 } } });
+      // The watcher reports the file while this page's save is pending: nothing is loaded over the change.
+      await sleep(3000);
+      await expect(item('cgroup01').locator('.grade')).toHaveText('88');
+
+      release();
+      // The server refuses the patch (409): its cgroup01 wins, and 444444442 is sent again and saved.
+      await expect(item('cgroup01').locator('.grade')).toHaveText('60', { timeout: 10_000 });
+      await expect.poll(() => readEdits(root), { timeout: 10_000 }).toEqual({ version: 1, groups: { cgroup01: { grade: 60 }, '444444442': { grade: 77 } } });
+      expect(bodies[0].patch.groups).toEqual({ cgroup01: { grade: 88 } });
+      expect(bodies.at(-1)!.patch.groups).toEqual({ '444444442': { grade: 77 } });
+      await expect(item('444444442').locator('.grade')).toHaveText('77');
+      await expect(page.locator('#undo')).toBeDisabled();
+      await expect(page.locator('#status')).toContainText('נשמר');
+      // The echoes that follow (the watcher, the reload after the save) bring no second notice.
+      await sleep(2500);
+      expect(fromAnotherDevice(await toasts())).toEqual(['cgroup01 שונתה במכשיר אחר – נטענה מחדש · אי אפשר לבטל שינויים מלפני הטעינה']);
+      expect(errors).toEqual([]);
+    } finally {
+      release();
+      await server.stop();
+    }
+  });
+
+  test("the echo of the page's own save is no change: undo still works", async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const server = await startTestServer(root);
+    try {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const toasts = await recordToasts(page);
+      const { item, change } = gradesTab(page);
+      // Every load gets the saved edits in another stored form with the same meaning: keys in reverse order,
+      // empty lists, and an entry for an automatic comment that changes nothing.
+      let loads = 0;
+      let reshaped = 0;
+      await page.route('**/api/exercises/ex1/grades', async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const group = body.edits.groups?.cgroup01;
+        if (group) {
+          body.edits.groups.cgroup01 = Object.fromEntries(
+            Object.entries({ ...group, dismissed: [], notes: [], flags: { ...group.flags, [no('NO_HEADER')]: {} } }).reverse(),
+          );
+          reshaped++;
+        }
+        loads++;
+        await route.fulfill({ response, json: body });
+      });
+
+      await page.goto(`${server.url}/#/ex/ex1/grades/cgroup01`);
+      const before = await item('cgroup01').locator('.grade').textContent();
+      const loadsBefore = loads;
+      await change('cgroup01', 'grade', '88');
+      await expect(page.locator('#status')).toContainText('נשמר');
+      // The echoes of the save: the server's own change event, then the file watcher's.
+      await expect.poll(() => loads - loadsBefore, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+      await sleep(500);
+      expect(reshaped).toBeGreaterThan(0);
+      await expect(item('cgroup01').locator('.grade')).toHaveText('88');
+
+      await page.click('#undo');
+      await expect(item('cgroup01').locator('.grade')).toHaveText(before!);
+      await expect.poll(() => readEdits(root)?.groups?.cgroup01, { timeout: 10_000 }).toBeUndefined();
+      expect(fromAnotherDevice(await toasts())).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test('a save that failed is retried', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const server = await startTestServer(root);
+    try {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const { change } = gradesTab(page);
+      let attempts = 0;
+      await page.route('**/api/exercises/ex1/edits', async (route) => {
+        if (attempts++ === 0) await route.abort('failed');
+        else await route.continue();
+      });
+      await page.goto(`${server.url}/#/ex/ex1/grades/cgroup01`);
+      await change('cgroup01', 'grade', '88');
+      await expect(page.locator('#status')).toContainText('ננסה שוב');
+      await expect(page.locator('#status')).toHaveClass(/error/);
+      await expect(page.locator('#status')).toContainText('נשמר', { timeout: 10_000 });
+      expect(readEdits(root)?.groups?.cgroup01).toEqual({ grade: 88 });
+      expect(attempts).toBe(2);
       expect(errors).toEqual([]);
     } finally {
       await server.stop();
