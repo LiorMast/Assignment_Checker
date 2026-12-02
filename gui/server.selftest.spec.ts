@@ -7,6 +7,7 @@ import { sha256 } from '../grader/files';
 import fs from 'node:fs';
 import http, { type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { safeJoin } from './files';
@@ -633,5 +634,53 @@ test.describe('roster api', () => {
     expect((await res.json()).error).toContain('אינו ברשימה');
     expect(fs.readFileSync(rosterJson(), 'utf8')).toBe(before);
     expect((await post('ops', { ops: 'x' })).status).toBe(400);
+  });
+});
+
+test.describe('roster api input checks', () => {
+  test.describe.configure({ mode: 'default' });
+  let server: TestServer;
+  let dataRoot: string;
+  const rosterJson = () => path.join(dataRoot, 'roster.json');
+  const apply = (incoming: unknown) =>
+    fetch(`${server.url}/api/roster/import/apply`, { method: 'POST', headers: GRADER, body: JSON.stringify({ incoming, keys: [], exercise: 'ex1' }) });
+  const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const tmpDirs = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('grader-roster-')).sort();
+  const student = { name: 'א', id: '111111118', email: 'a@example.com' };
+
+  test.beforeAll(async () => {
+    dataRoot = makeDataRoot(test.info().outputPath('data'), { roster: false });
+    server = await startTestServer(dataRoot);
+  });
+  test.afterAll(async () => {
+    await server?.stop();
+  });
+
+  test('a malformed incoming list is a 400 and nothing is written', async () => {
+    const bad: unknown[] = [
+      'cgroup01',
+      [{ group: 'cgroup01', students: [{ name: 'א', email: 'a@example.com' }] }],
+      [{ group: 'not-a-group', students: [student] }],
+      [{ group: 'cgroup01', students: [student] }, { group: 'cgroup02', students: [{ ...student, email: 'b@example.com' }] }],
+    ];
+    for (const incoming of bad) {
+      const res = await apply(incoming);
+      expect(res.status, JSON.stringify(incoming)).toBe(400);
+      expect(typeof (await res.json()).error).toBe('string');
+      expect(fs.existsSync(rosterJson())).toBe(false);
+    }
+  });
+
+  test('an upload leaves no temp folder behind, and a huge one is refused', async () => {
+    const before = tmpDirs();
+    const garbage = await fetch(`${server.url}/api/roster/import/preview`, { method: 'POST', headers: { 'X-Grader': '1', 'Content-Type': xlsxType }, body: Buffer.from('not an xlsx') });
+    expect(garbage.status).toBe(400);
+    // The other roster tests upload in another worker: a folder of theirs may exist for a moment.
+    await expect.poll(() => tmpDirs().filter((n) => !before.includes(n))).toEqual([]);
+    const huge = await fetch(`${server.url}/api/roster/import/preview`, { method: 'POST', headers: { 'X-Grader': '1', 'Content-Type': xlsxType }, body: Buffer.alloc(10_000_001) });
+    expect(huge.status).toBe(413);
+    // The other roster tests upload in another worker: a folder of theirs may exist for a moment.
+    await expect.poll(() => tmpDirs().filter((n) => !before.includes(n))).toEqual([]);
+    expect(fs.existsSync(rosterJson())).toBe(false);
   });
 });
