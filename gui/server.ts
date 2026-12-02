@@ -99,7 +99,8 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   const rebuilder = new Rebuilder(hub);
   const router = new Router();
   registerShellRoutes(router, ctx);
-  registerOverviewApi(router, hub);
+  let boundPort = opts.port;
+  registerOverviewApi(router, hub, { port: () => boundPort, local: opts.host === '127.0.0.1' });
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
   registerRosterApi(router, hub);
@@ -117,6 +118,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
     });
   });
   const { port } = server.address() as AddressInfo;
+  boundPort = port;
   return {
     url: `http://${displayHost(opts.host)}:${port}`,
     close: async () => {

@@ -6,7 +6,9 @@ import { gradeOf } from '../grader/grade';
 import { groupsFile, manualDir, resultsDir, submissionsDir, workDir } from '../grader/paths';
 import { manualFolderId } from '../grader/prepare';
 import { findGroup } from '../grader/mail-parse';
+import { studentRows, type StudentRow } from '../grader/output';
 import { loadExerciseRoster, loadRoster, loadRosterFile, ROSTER_JSON, type RosterStudent } from '../grader/roster';
+import { studentKey } from '../grader/roster-file';
 import { loadSchedule } from '../grader/schedule';
 import type { GroupRecord, StudentResult } from '../grader/types';
 
@@ -322,4 +324,45 @@ export function submissionRows(exercise: string): SubmissionRow[] {
     .map((group) => ({ group, record: records[group], manual: folders.has(group) }));
   for (const group of [...folders].sort()) if (!(group in records)) rows.push({ group, manual: true });
   return rows;
+}
+
+export interface SemesterCell {
+  grade: number | null;
+  status: StudentRow['status'];
+}
+
+export interface SemesterRow {
+  group: string;
+  name: string;
+  id: string;
+  /** Exercise → the grade under that exercise's own membership; null when the exercise has no results (or the student was not in it). */
+  cells: Record<string, SemesterCell | null>;
+}
+
+/** One row per current roster student; each exercise's cell is read from that exercise's own roster, so a moved student keeps the old group's grade. */
+export async function semesterTable(): Promise<{ exercises: string[]; rows: SemesterRow[] }> {
+  const keys = exerciseKeys();
+  const file = loadRosterFile();
+  const current = file ? file.groups.map((g) => [g.group, g.students] as const) : [...((await loadRoster())?.groups ?? [])];
+  const rows: SemesterRow[] = current
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+    .flatMap(([group, students]) => students.map((s) => ({ group, name: s.name, id: s.id, cells: {} as SemesterRow['cells'] })));
+  for (const key of keys) {
+    let byKey: Map<string, SemesterCell> | undefined;
+    try {
+      const results = readResults(key);
+      const roster = results.length ? await loadExerciseRoster(key, () => {}) : undefined;
+      if (roster) {
+        byKey = new Map();
+        for (const r of studentRows(results, roster)) {
+          const k = r.id || `name:${r.name}`;
+          if (!byKey.has(k)) byKey.set(k, { grade: r.grade, status: r.status });
+        }
+      }
+    } catch (error) {
+      console.error(`semester column of ${key} failed:`, error); // one bad exercise leaves its column empty
+    }
+    for (const row of rows) row.cells[key] = byKey?.get(studentKey({ id: row.id, name: row.name, email: '' })) ?? null;
+  }
+  return { exercises: keys, rows };
 }

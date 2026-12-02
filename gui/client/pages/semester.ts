@@ -1,7 +1,7 @@
 /** The semester page: one card per exercise (dates, counts, the next step, what needs a re-run). */
-import type { ExerciseOverview } from '../../status';
+import type { ExerciseOverview, SemesterRow } from '../../status';
 import { api } from '../api';
-import { el } from '../dom';
+import { el, fmt } from '../dom';
 import { onEvent } from '../events';
 
 const NEXT_LABEL: Record<ExerciseOverview['next'], string> = {
@@ -49,13 +49,57 @@ export function card(e: ExerciseOverview): HTMLElement {
   );
 }
 
+const STATUS_CLASS: Record<string, string> = { 'נבדק': 'ok', 'לבדיקה ידנית': 'warn', 'לא הוגש': 'bad' };
+
+/** One row per student, one column per exercise; a cell goes to the group's page. */
+export function semesterTable(data: { exercises: string[]; rows: SemesterRow[] }): HTMLElement {
+  if (!data.rows.length) return el('p', { class: 'placeholder' }, 'אין רשימת קבוצות');
+  return el(
+    'div',
+    { class: 'semester-table' },
+    el(
+      'table',
+      { class: 'table' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'קבוצה'), el('th', {}, 'שם'), data.exercises.map((ex) => el('th', {}, ex)))),
+      el(
+        'tbody',
+        {},
+        data.rows.map((r) =>
+          el(
+            'tr',
+            { 'data-id': r.id },
+            el('td', {}, el('a', { href: `#/groups/${encodeURIComponent(r.group)}` }, r.group)),
+            el('td', {}, r.name || r.id),
+            data.exercises.map((ex) => {
+              const cell = r.cells[ex];
+              if (!cell) return el('td', { class: 'grade-cell' }, '');
+              const td = el(
+                'td',
+                { class: `grade-cell ${STATUS_CLASS[cell.status] ?? ''}`, title: cell.status, tabindex: 0 },
+                cell.grade === null ? '–' : fmt(cell.grade),
+              );
+              td.addEventListener('click', () => (location.hash = `#/groups/${encodeURIComponent(r.group)}`));
+              return td;
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 export async function semesterPage(main: HTMLElement): Promise<() => void> {
   document.title = 'סמסטר · לוח בקרה';
   const list = el('div', { class: 'cards' });
-  main.append(el('h1', {}, 'סמסטר'), list);
+  const table = el('div', {});
+  main.append(el('h1', {}, 'סמסטר'), list, el('h2', {}, 'ציונים'), table);
   const load = async () => {
-    const { exercises } = await api<{ exercises: ExerciseOverview[] }>('GET', '/api/overview');
+    const [{ exercises }, semester] = await Promise.all([
+      api<{ exercises: ExerciseOverview[] }>('GET', '/api/overview'),
+      api<{ exercises: string[]; rows: SemesterRow[] }>('GET', '/api/semester'),
+    ]);
     list.replaceChildren(...exercises.map(card));
+    table.replaceChildren(semesterTable(semester));
   };
   await load();
   const refresh = () => void load().catch(() => {});

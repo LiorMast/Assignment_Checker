@@ -408,3 +408,13 @@ main > h1:first-child { margin-bottom: 16px; }
 .table th, .table td { padding: 8px 10px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .table th { color: var(--muted); font-weight: 600; }
 .card .top { margin-bottom: 0; }
+
+/* semester table and reports */
+.semester-table { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 12px; }
+.semester-table .table { border: 0; border-radius: 0; }
+.semester-table th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.grade-cell { text-align: center; cursor: pointer; font-variant-numeric: tabular-nums; }
+.grade-cell.ok { background: var(--good-soft); color: var(--good); }
+.grade-cell.warn { background: var(--warn-soft); color: var(--warn); }
+.grade-cell.bad { background: var(--bad-soft); color: var(--bad); }
+.reports { list-style: none; padding: 0; display: grid; gap: 8px; }

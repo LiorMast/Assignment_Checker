@@ -1,6 +1,7 @@
 /** The exercise page: its title and the tabs; each tab's content is its own module. */
 import { el } from '../dom';
 import { renderGradesTab } from '../grades/page';
+import { reportsTab } from './reports';
 import { stepsPage } from './steps';
 import { submissionsTab } from './submissions';
 
@@ -25,7 +26,7 @@ const TAB_PAGES: Record<string, TabPage> = {
   steps: stepsPage,
   grades: renderGradesTab,
   submissions: submissionsTab,
-  reports: pending('דוחות'),
+  reports: reportsTab,
 };
 
 /** Renders the tabs for `tab` and the tab's content; false when there is no such tab. */

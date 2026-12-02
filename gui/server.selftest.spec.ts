@@ -835,3 +835,80 @@ test.describe('group page api', () => {
     expect(fs.existsSync(path.join(dataRoot, 'manual-submissions', 'ex1'))).toBe(true);
   });
 });
+
+test.describe('semester, reports and settings', () => {
+  test.describe.configure({ mode: 'default' });
+  let server: TestServer;
+  let dataRoot: string;
+  test.beforeAll(async () => {
+    dataRoot = makeDataRoot(test.info().outputPath('data'));
+    server = await startTestServer(dataRoot);
+  });
+  test.afterAll(async () => {
+    await server?.stop();
+  });
+
+  test("semester table follows each exercise's membership", async () => {
+    // B moved to cgroup02 from ex2: in ex1 B still belongs to cgroup01 (graded 85 with its three comments).
+    const file = rosterFixture();
+    const b = file.groups[0].students.pop()!;
+    file.groups[1].students.push(b);
+    file.moves.push({ student: b, from: 'cgroup01', to: 'cgroup02', exercise: 'ex2', at: '2026-11-20T10:00:00.000Z' });
+    fs.writeFileSync(path.join(dataRoot, 'roster.json'), JSON.stringify(file, null, 2));
+    const body = await (await fetch(`${server.url}/api/semester`)).json();
+    expect(body.exercises).toContain('ex1');
+    const row = (id: string) => body.rows.find((r: any) => r.id === id);
+    expect(row('222222226').group).toBe('cgroup02');
+    expect(row('222222226').cells.ex1).toEqual(row('111111118').cells.ex1);
+    expect(row('222222226').cells.ex1).toMatchObject({ status: 'נבדק' });
+    expect(typeof row('222222226').cells.ex1.grade).toBe('number');
+    // cgroup02 was not graded in ex1: C has no grade, and an exercise without results is null.
+    expect(row('333333334').cells.ex1.grade).toBeNull();
+    expect(row('333333334').cells.ex1.status).toBe('לבדיקה ידנית');
+    expect(row('111111118').cells.ex2 ?? null).toBeNull();
+  });
+
+  test('settings never return secrets', async () => {
+    fs.writeFileSync(path.join(dataRoot, '.env'), 'GMAIL_USER=\nGMAIL_APP_PASSWORD=abcd efgh\n');
+    const res = await fetch(`${server.url}/api/settings`);
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).not.toContain('abcd');
+    const body = JSON.parse(text);
+    expect(body.gmail).toEqual({ user: false, password: true });
+    expect(body.rosterSource).toBe('roster.json');
+    expect(typeof body.wslNat).toBe('boolean');
+    expect(Array.isArray(body.urls)).toBe(true);
+    expect(body.port).toBeGreaterThan(0);
+  });
+
+  test('reports list only existing files', async () => {
+    const dir = path.join(dataRoot, 'results', 'ex1');
+    fs.writeFileSync(path.join(dir, 'summary.html'), '<p>x</p>');
+    fs.mkdirSync(path.join(dir, 'playwright-report'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'playwright-report', 'index.html'), '<p>y</p>');
+    const body = await (await fetch(`${server.url}/api/exercises/ex1/reports`)).json();
+    expect(body.files.map((f: any) => f.name).sort()).toEqual(['playwright-report/index.html', 'summary.html']);
+    expect(body.files[0].mtime).toBeGreaterThan(0);
+    expect((await fetch(`${server.url}/api/exercises/nope/reports`)).status).toBe(404);
+  });
+
+  test('the pages show the table, the reports and the settings', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${server.url}/#/`);
+    const row = page.locator('.semester-table tr[data-id="111111118"]');
+    await expect(row).toBeVisible();
+    await expect(row.locator('.grade-cell').first()).not.toHaveText('');
+    await row.locator('.grade-cell').first().click();
+    await expect(page).toHaveURL(/#\/groups\/cgroup01$/);
+    await page.goto(`${server.url}/#/ex/ex1/reports`);
+    const link = page.getByRole('link', { name: 'סיכום הציונים' });
+    await expect(link).toHaveAttribute('href', '/files/results/ex1/summary.html');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await page.goto(`${server.url}/#/settings`);
+    await expect(page.getByText('GMAIL_APP_PASSWORD').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'בדיקה עצמית' })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
