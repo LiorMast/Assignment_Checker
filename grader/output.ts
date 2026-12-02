@@ -189,7 +189,7 @@ function gradeRows(r: StudentResult): GradeRow[] {
   return r.students.map((id) => ({ id, group: r.group, review: r.review }));
 }
 
-/** Name of the hidden sheet in grades.xlsx (the data the standalone grades viewer read; nothing reads it now). */
+/** Name of the hidden sheet in grades.xlsx (automatic results, comments table and edits; nothing reads it now, it is kept for compatibility). */
 export const DATA_SHEET = 'grader-data';
 /** Excel holds up to 32767 characters in a cell; longer values continue in the next rows under the same key. */
 const CHUNK = 30000;
@@ -197,7 +197,7 @@ const CHUNK = 30000;
 /**
  * Same layout as the course's grades workbook: students in A–D, comments table in G–I, with the
  * hand edits applied. A hidden sheet holds the automatic results, the comments table and the edits
- * (kept from the standalone grades viewer, which read it to keep editing).
+ * (kept for compatibility; the control panel reads results.json and grade-edits.json instead).
  */
 export async function writeWorkbook(file: string, exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits) {
   writeFileAtomic(file, await workbookBuffer(exercise, automatic, edits));

@@ -13,6 +13,8 @@ manual-submissions/
 (the group's students come from `groups.xlsx`, or the mail when the group isn't there). If a folder has several zips, the newest is used.
 Everything here except this README is git-ignored (student data).
 
+The control panel (`npm run gui`) writes these files for you: the fixes on the group page and the exercise's הגשות tab (`group-members.json`, `mail-groups.json`, an uploaded zip, `links.txt`) and `grade-edits.json` from the grades tab. You can still edit them by hand; the app reads them again.
+
 ## A group that submitted without a mail
 
 Put its two links in `manual-submissions/<ex>/cgroupNN/links.txt` (any text, e.g. the links pasted
@@ -21,7 +23,7 @@ checks the links and the live page like a mailed submission's (there is no subje
 
 ## Hand edits of the grades
 
-`manual-submissions/<ex>/grade-edits.json` holds the grader's corrections, saved from `grades-viewer.html`
+`manual-submissions/<ex>/grade-edits.json` holds the grader's corrections, saved by the control panel's grades tab (automatically, per group)
 (changed or added comments, hand grades, handled manual-review reasons, comments-table changes, and which groups were marked as checked).
 `npm run grade` and `npm run report -- <ex>` apply it to every report; `results/<ex>/results.json`
 stays the automatic result. Delete the file to go back to the automatic grades.
