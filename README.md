@@ -11,6 +11,7 @@ Everything below can be done from a web app instead of the command line:
 npm run gui                  # then open http://localhost:5170
 npm run gui -- --port 5180   # another port (or GUI_PORT=5180)
 npm run gui -- --local       # this computer only (default: also reachable on the local network)
+npm run gui -- --dev         # while changing the app: the page's code is rebuilt on every reload
 ```
 
 The server prints the addresses to open (localhost and the network one). The pages (Hebrew):
@@ -20,7 +21,7 @@ The server prints the addresses to open (localhost and the network one). The pag
 - **קבוצות**: the roster (add, edit and move students; a move applies from the exercise you choose, so earlier exercises keep their grouping; import from `groups.xlsx` with a list of the differences) and a page per group across all exercises.
 - **הגדרות**: whether the Gmail credentials are set, which roster is used, the network addresses.
 
-The app saves your changes itself, and the CLI commands still work (an exercise's reports are never written by two commands at once). **There is no password**: anyone on the same network who opens the address can use the app, so use it on a network you trust.
+The app saves your changes itself, and the CLI commands still work (an exercise's reports are never written by two at once: a command started while the exercise is busy stops with a message naming who holds it, and the app's own report rebuild waits until it is free). **There is no password**: anyone on the same network who opens the address can use the app, so use it on a network you trust.
 
 ### Using it from another device (WSL)
 
@@ -64,11 +65,11 @@ Groups email two links (per "נוהל הגשת תרגילי בית"): the page o
 
    The scan starts at the exercise's publish date and marks mails as late from 00:00 of the day after the due date (the whole due day counts), both taken from [`exercises/schedule.md`](exercises/schedule.md). Override with `--since 2026-10-01` / `--deadline 2026-11-10` (or `"2026-11-10 18:00"` for a time). Parts of an exercise (`ex5a`, `ex5b`) share the number in the mails, so the mail's date decides which part it belongs to.
 
-   - Every mail whose subject contains `cgroupXX` is read, even if the rest of the subject isn't standard, and so is a mail with a server link or a zip from a student listed in `groups.xlsx`. Links whose folder names contain spaces (only partly clickable in the mail) are rebuilt from the text. The exercise number is taken from the links (`/tar1/`) or the subject (`tar1`, `ex1`, `תרגיל 1`).
+   - Every mail whose subject contains `cgroupXX` is read, even if the rest of the subject isn't standard, and so is a mail with a server link or a zip from a student listed in the roster (below). Links whose folder names contain spaces (only partly clickable in the mail) are rebuilt from the text. The exercise number is taken from the links (`/tar1/`) or the subject (`tar1`, `ex1`, `תרגיל 1`).
    - The zip of each group's **latest** mail is saved as `submissions/ex1/cgroupXX.zip` (from the link; from an attachment if the link is missing or broken). Earlier mails from the same group are not used, but are listed in the report.
-   - Each mail's group: the group folder in its zip link first (a zip in `/cgroup51/...` is cgroup51's, even if the subject says `bgroup55`), then the sender and the IDs in `groups.xlsx`, then the subject.
+   - Each mail's group: the group folder in its zip link first (a zip in `/cgroup51/...` is cgroup51's, even if the subject says `bgroup55`), then the sender and the IDs in the roster, then the subject.
    - Every mail of the exercise gets a Gmail label such as `HW1-2026` (`HW5a-2026` for a part; the year is the semester's, from the first publish date in `exercises/schedule.md`). The label is created if it doesn't exist; `--no-label` skips this.
-   - The group's students come from `groups.xlsx` (every student is graded with the group, even if the mail leaves one out); without it, from the IDs in the subject. Saved with the mail details in `submissions/ex1/.groups.json`.
+   - The group's students come from the roster (every student is graded with the group, even if the mail leaves one out); without it, from the IDs in the subject. Saved with the mail details in `submissions/ex1/.groups.json`.
 3. Open the report in `results/ex1/`:
    | File | What it is |
    |---|---|
@@ -118,7 +119,7 @@ There is nothing to save: each change is written about a second later to `manual
 
 The edits are kept apart from the automatic results (`results.json` never changes), so `npm run grade` applies them again after a re-grade, and `npm run calibrate` still compares the script's own grades. Edits for a comment the re-grade no longer finds stay visible: the removed comment just isn't there.
 
-**Changes made in Excel.** If you edit `results/ex1/grades.xlsx` in Excel, the app never overwrites it. The grades tab shows what changed (comments removed or added, grades that don't follow the deductions); **ייבוא שינויים מ-Excel** turns them into edits, or you can discard Excel's changes. Reports are rebuilt after you choose. Close the file in Excel first (an open file blocks the rebuild).
+**Changes made in Excel.** If you edit `results/ex1/grades.xlsx` in Excel, the app never overwrites it. The grades tab shows what changed in Excel (comments removed or added, grades that don't follow the deductions, comment texts); **ייבוא השינויים** turns them into edits on top of the edits made in the app since, or **ביטול השינויים ב-Excel** discards them. Reports are rebuilt after you choose. Only what was changed in Excel counts: `grades.xlsx` keeps a hidden sheet with what it was written from, so a re-grade or an edit in the app after the file was written is not taken for an Excel change. Close the file in Excel first: while it is open, both buttons wait (and the rebuild is blocked).
 
 ## Changing what is checked
 
