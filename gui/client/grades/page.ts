@@ -386,13 +386,16 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     }
     const hash = `#/ex/${encodeURIComponent(exercise)}/grades${name ? `/${encodeURIComponent(name)}` : ''}`;
     if (location.hash !== hash) history.replaceState(history.state, '', hash);
-    // Closing a row above moves the opened one up: keep its header on screen.
+    // Closing a row above moves the opened one up: keep its header on screen, below the app's sticky top bar.
     const head = name ? itemNodes.get(name)?.querySelector('.head') : undefined;
     if (head) {
       setTimeout(() => {
         if (disposed || !head.isConnected) return;
+        const bar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
         const top = head.getBoundingClientRect().top;
-        if (top < 0 || top > innerHeight - 80) head.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        if (top < bar || top > innerHeight - 80) {
+          window.scrollBy({ top: top - bar - 8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        }
       }, 260);
     }
   }
