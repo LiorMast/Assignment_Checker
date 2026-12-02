@@ -1,4 +1,4 @@
-// The grades tab's comments-table dialog (ported from grades-viewer.html): change a comment's text or points for
+// The grades tab's comments-table dialog (ported from the standalone grades viewer): change a comment's text or points for
 // every group, add hand comments (numbered from 201), delete them, and list the groups that have a comment.
 import { pointsLabel, type Comment } from '../../../grader/comments';
 import { el, fmt, icon, numberValue, plural, swap, toast } from '../dom';

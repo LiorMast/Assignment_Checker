@@ -1,4 +1,4 @@
-// The exercise's grades tab (ported from grades-viewer.html): every group with its comments, hand edits, the
+// The exercise's grades tab (ported from the standalone grades viewer): every group with its comments, hand edits, the
 // comments table, undo/redo, check-and-next and copying the feedback. The data comes from the server; each
 // change is saved by GradesSync about 800 ms later and the server rebuilds the reports.
 import type { ExcelCommentChange, ExcelGroupChange } from '../../../grader/excel-import';

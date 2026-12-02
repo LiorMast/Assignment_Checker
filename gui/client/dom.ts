@@ -1,4 +1,4 @@
-/** DOM helpers for the app's pages (ported from grades-viewer.html). Browser only: no `node:` imports. */
+/** DOM helpers for the app's pages (ported from the standalone grades viewer). Browser only: no `node:` imports. */
 
 /** The element with this id; throws when the page has none. */
 export function $<T extends HTMLElement = HTMLElement>(id: string): T {

@@ -16,7 +16,7 @@ const no = (key: keyof typeof C) => C[key].no;
 const fmt = (n: number | undefined) => (n === undefined ? '–' : String(Math.round(n * 100) / 100));
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A group's row and a field in it, by data-k: the selectors of the old grades-viewer.html test. */
+/** A group's row and a field in it, by data-k: the selectors of the standalone viewer's test, which this replaces. */
 function gradesTab(page: Page) {
   const item = (name: string) => page.locator('.item').filter({ has: page.locator('.name', { hasText: name }) });
   const field = (name: string, k: string) => item(name).locator(`[data-k="${k}"]`);

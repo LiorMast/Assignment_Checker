@@ -2,10 +2,10 @@ import type { Comment } from './comments';
 import type { Flag, StudentResult } from './types';
 
 /**
- * Hand edits of the grader, made in grades-viewer.html and saved as
+ * Hand edits of the grader, made in the GUI's grades tab and saved as
  * manual-submissions/<exercise>/grade-edits.json. They are a layer on top of the automatic
  * results (results.json is never changed), applied whenever the reports are written.
- * grades-viewer.html applies the same rules in the browser; a self-test compares the two.
+ * The grades tab applies them in the browser with this same module (gui/client/grades/model.ts).
  */
 export interface GradeEdits {
   version: 1;

@@ -1,5 +1,5 @@
 // The grades editor's state and operations (no DOM, no node: imports: bundled for the browser and tested in Node).
-// Ported from grades-viewer.html; the rules for applying edits are the shared applyEdits / gradeOf.
+// Ported from the standalone grades viewer; the rules for applying edits are the shared applyEdits / gradeOf.
 import { applyEdits, FIRST_MANUAL_NO, type GradeEdits, type GroupEdits } from '../../../grader/apply-edits';
 import type { Comment } from '../../../grader/comments';
 import { gradeOf } from '../../../grader/grade';

@@ -69,7 +69,7 @@ export interface StudentResult {
   edited?: boolean;
   /** The grader marked this submission as checked (grade-edits.json). */
   checked?: boolean;
-  /** The view link from the submission mail (or links.txt), shown in grades-viewer.html. */
+  /** The view link from the submission mail (or links.txt), shown in the GUI's grades tab. */
   viewUrl?: string;
 }
 

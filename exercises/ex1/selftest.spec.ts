@@ -1,13 +1,11 @@
-import type { Download } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { expect, openSite, test } from '../../grader/fixtures';
 import { Grader } from '../../grader/grader';
 import ExcelJS from 'exceljs';
 import { assignGroup, linkProblems, titleProblems } from '../../grader/mail-parse';
 import { applyEdits, editsProblem, type GradeEdits } from '../../grader/edits';
-import { DATA_SHEET, studentRows, writeWorkbook } from '../../grader/output';
+import { studentRows } from '../../grader/output';
 import { exercises } from '../registry';
 import { foreignGroups, linksFromText, manualFolderId } from '../../grader/prepare';
 import { applyGroupMembers, loadRoster, rosterFromRows } from '../../grader/roster';
@@ -407,7 +405,7 @@ test.describe('submission procedure', () => {
   });
 });
 
-// The grader's hand edits: grader/edits.ts, and grades-viewer.html, which must apply them the same way.
+// The grader's hand edits: grader/edits.ts. The grades tab applies them with the same applyEdits (gui/ui.selftest.spec.ts).
 test.describe('hand edits (grade-edits.json)', () => {
   const ex = exercises.ex1;
   const comments = ex.comments;
@@ -461,188 +459,6 @@ test.describe('hand edits (grade-edits.json)', () => {
     expect(editsProblem({ version: 1, groups: { cgroup01: { grade: 120 } } })).toMatch(/grade/);
     expect(editsProblem({ version: 1, groups: { cgroup01: { flags: { 43: { points: -1 } } } } })).toMatch(/points/);
     expect(editsProblem({ version: 1, comments: { abc: { text: 'x' } } })).toMatch(/comment number/);
-  });
-
-  test('grades-viewer.html: edits made in the page match the pipeline', async ({ page }, info) => {
-    const file = info.outputPath('grades.xlsx');
-    await writeWorkbook(file, ex, results);
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(String(e)));
-    page.on('dialog', (d) => d.accept());
-    await page.goto(pathToFileURL(path.join(ROOT, 'grades-viewer.html')).href);
-    await page.setInputFiles('#file', file);
-    const item = (name: string) => page.locator('.item').filter({ has: page.locator('.name', { hasText: name }) });
-    const field = (name: string, k: string) => item(name).locator(`[data-k="${k}"]`);
-    const change = async (name: string, k: string, value: string) => {
-      await field(name, k).fill(value);
-      await field(name, k).press('Tab');
-    };
-
-    // The mail's view link is in the row's header; a result without one has none.
-    await expect(field('cgroup01', 'view')).toHaveAttribute('href', results[0].viewUrl!);
-    await expect(field('cgroup01', 'view')).toHaveAttribute('target', '_blank');
-    await expect(field('cgroup02', 'view')).toHaveCount(0);
-
-    await item('cgroup01').locator('.head').click();
-    await change('cgroup01', `pts-${no('NO_HEADER')}`, '4');
-    await change('cgroup01', `detail-${no('FEW_BOXES')}`, 'חסרה 1');
-    await field('cgroup01', `toggle-${no('BOX_NO_LIST')}`).click();
-    await field('cgroup01', 'add').fill(String(no('NO_RTL')));
-    await field('cgroup01', 'add').press('Enter');
-    await expect(field('cgroup01', `pts-${no('NO_RTL')}`)).toBeVisible();
-    // Clicking a comment's text in a group opens the comments table on that comment alone: the edit applies to everyone.
-    await field('cgroup01', `ce-${no('NO_RTL')}`).click();
-    await expect(page.locator('#pool-rows tr')).toHaveCount(1);
-    await expect(page.locator(`#pool [data-k="ct-${no('NO_RTL')}"]`)).toBeFocused();
-    await page.locator(`#pool [data-k="ct-${no('NO_RTL')}"]`).fill('נוסח חדש');
-    await page.locator(`#pool [data-k="ct-${no('NO_RTL')}"]`).press('Tab');
-    await page.click('#pool-close');
-    await expect(item('cgroup01').getByText('נוסח חדש')).toBeVisible();
-
-    // Only one row is open at a time; "checked and next" opens the next unchecked group.
-    await field('cgroup01', 'check-next').click();
-    await expect(item('cgroup01')).not.toHaveClass(/open/);
-    await expect(item('cgroup02')).toHaveClass(/open/);
-    await expect(field('cgroup01', 'check')).toHaveAttribute('aria-pressed', 'true');
-    await item('cgroup02').locator('.head').click();
-    await item('cgroup02').locator('.head').click();
-    await field('cgroup02', 'rv-0').click();
-    await field('cgroup02', 'graded').click();
-    await field('cgroup02', 'note').fill('לבדוק שוב');
-    await field('cgroup02', 'note').press('Enter');
-    await expect(item('cgroup02').getByText('לבדוק שוב')).toBeVisible();
-
-    await item('444444442').locator('.head').click();
-    await expect(page.locator('.item.open')).toHaveCount(1);
-    await change('444444442', 'grade', '95');
-
-    await page.click('#open-pool');
-    await page.fill('#pool-new-text', 'הערה ידנית');
-    await page.fill('#pool-new-points', '3');
-    await page.click('#pool-add button[type=submit]');
-    await page.locator(`#pool [data-k="cp-${no('NO_HEADER')}"]`).fill('6');
-    await page.locator(`#pool [data-k="cp-${no('NO_HEADER')}"]`).press('Tab');
-    // Sorting the comments table: by number descending puts the new comment (201) first; by use, a used one.
-    await page.click('#pool th[data-sort=no] button');
-    await expect(page.locator('#pool-rows .c-no').first()).toHaveText('201');
-    await page.click('#pool th[data-sort=uses] button');
-    await expect(page.locator('#pool th[data-sort=uses]')).toHaveAttribute('aria-sort', 'descending');
-    await expect(page.locator('#pool-rows .uses').first()).toContainText('קבוצ');
-    await page.click('#pool-close');
-    await field('444444442', 'add').fill('201');
-    await field('444444442', 'add').press('Enter');
-    await expect(field('444444442', 'pts-201')).toBeVisible();
-
-    // Undo and redo the last step.
-    await page.click('#undo');
-    await expect(field('444444442', 'pts-201')).toHaveCount(0);
-    await page.click('#redo');
-    await expect(field('444444442', 'pts-201')).toBeVisible();
-
-    const downloads: Download[] = [];
-    page.on('download', (d) => downloads.push(d));
-    // הורדה downloads the updated grades.xlsx in one click (grade-edits.json is only written by שמירה).
-    await page.click('#download');
-    await expect.poll(() => downloads.length).toBe(1);
-    expect(downloads[0].suggestedFilename()).toBe('grades.xlsx');
-    const saved = new Map<string, string>();
-    const to = info.outputPath('saved-grades.xlsx');
-    await downloads[0].saveAs(to);
-    saved.set('grades.xlsx', to);
-    const edits = JSON.parse(
-      // @ts-expect-error: the page's own global
-      await page.evaluate(() => editsJson()),
-    ) as GradeEdits;
-    expect(editsProblem(edits)).toBeUndefined();
-    expect(edits.groups?.cgroup01?.flags).toEqual({ [no('NO_HEADER')]: { points: 4 }, [no('FEW_BOXES')]: { detail: 'חסרה 1' }, [no('BOX_NO_LIST')]: null, [no('NO_RTL')]: {} });
-    expect(edits.groups?.cgroup01?.checked).toBe(true);
-    expect(edits.comments).toEqual({ [no('NO_HEADER')]: { points: 6 }, [no('NO_RTL')]: { text: 'נוסח חדש' }, 201: { text: 'הערה ידנית', points: 3 } });
-
-    // The page shows what the pipeline computes from the saved file.
-    const applied = applyEdits(results, comments, edits);
-    const expected = applied.results.map((r) => [r.group ?? r.id, gradeOf(r) ?? null, r.flags.map((f) => [f.no, f.points, f.text, f.detail ?? null]), r.review]);
-    const shown = await page.evaluate(() =>
-      // @ts-expect-error: the page's own global
-      (state.view.groups as any[]).map((g) => [g.name, g.grade, g.r.flags.map((f: any) => [f.no, f.points, f.text, f.detail ?? null]), g.r.review]),
-    );
-    expect(shown).toEqual(expected);
-    expect(expected.map((e) => e[1])).toEqual([100 - 4 - 6 - C.NO_RTL.points, 100 - C.NO_RTL.points, 95]);
-
-    // The page's grades.xlsx has the same visible sheets as the pipeline's with the same edits.
-    const pipelineFile = info.outputPath('pipeline.xlsx');
-    await writeWorkbook(pipelineFile, ex, results, edits);
-    const sheetValues = async (f: string) => {
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.readFile(f);
-      return workbook.worksheets.map((s) => {
-        const rows: unknown[][] = [];
-        s.eachRow((row, n) => (rows[n] = (row.values as unknown[]).map((v) => v ?? null)));
-        return { name: s.name, state: s.state, rows: s.name === DATA_SHEET ? [] : rows };
-      });
-    };
-    expect(await sheetValues(saved.get('grades.xlsx')!)).toEqual(await sheetValues(pipelineFile));
-
-    // Importing the saved file brings back the same edits, with a fresh undo history.
-    await page.setInputFiles('#file', saved.get('grades.xlsx')!);
-    await page.setInputFiles('#file', pipelineFile);
-    const reopened = await page.evaluate(() => {
-      // @ts-expect-error: the page's own globals
-      return [JSON.parse(editsJson()), state.undo.length, (state.view.groups as any[]).filter((g) => g.edited).length];
-    });
-    expect(reopened).toEqual([edits, 0, 3]);
-    expect(errors).toEqual([]);
-  });
-
-  test('grades-viewer.html: the publish download has only the grades and the used comments', async ({ page }, info) => {
-    // Edits that change which comments are used: one is removed everywhere, one hand-added comment is given, one isn't.
-    const edits: GradeEdits = {
-      version: 1,
-      comments: { [no('NO_HEADER')]: { points: 4 }, 201: { text: 'הערה ידנית', points: 3 }, 202: { text: 'לא בשימוש', points: 2 } },
-      groups: { cgroup01: { flags: { [no('BOX_NO_LIST')]: null } }, '444444442': { flags: { 201: {} } } },
-    };
-    const file = info.outputPath('grades.xlsx');
-    await writeWorkbook(file, ex, results, edits);
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(String(e)));
-    page.on('dialog', (d) => d.accept());
-    await page.goto(pathToFileURL(path.join(ROOT, 'grades-viewer.html')).href);
-    await page.setInputFiles('#file', file);
-    await expect(page.locator('.item')).toHaveCount(3);
-
-    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-publish')]);
-    expect(download.suggestedFilename()).toBe('grades_publish_ex1.xlsx');
-    const to = info.outputPath('publish.xlsx');
-    await download.saveAs(to);
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(to);
-    expect(workbook.worksheets.map((s) => s.name)).toEqual([ex.sheetName]); // nothing internal
-    const sheet = workbook.worksheets[0];
-    const cell = (row: number, col: number) => sheet.getRow(row).getCell(col).value ?? null;
-    const column = (col: number) => {
-      const values: unknown[] = [];
-      for (let row = 3; row <= sheet.rowCount; row++) if (cell(row, col) !== null) values.push(cell(row, col));
-      return values;
-    };
-
-    // The grades: one row per student, with the edits applied.
-    const applied = applyEdits(results, comments, edits);
-    const [g1, g2, solo] = applied.results;
-    const nos = (r: StudentResult) => {
-      const list = r.flags.map((f) => f.no);
-      return list.length === 1 ? list[0] : list.join(',');
-    };
-    expect(column(2)).toEqual([gradeOf(g1), gradeOf(g1), ...(gradeOf(g2) === undefined ? [] : [gradeOf(g2)]), gradeOf(solo)]);
-    expect([cell(3, 3), cell(4, 3), cell(5, 3), cell(6, 3)]).toEqual([nos(g1), nos(g1), nos(g2), nos(solo)]);
-
-    // The comments table: only the comments some student got, in table order, with their (edited) numbers and points.
-    const used = [no('NO_HEADER'), no('FEW_BOXES'), no('NO_RTL'), 201].sort((a, b) => a - b);
-    expect(column(5)).toEqual(used);
-    expect(column(5)).not.toContain(no('BOX_NO_LIST'));
-    expect(column(5)).not.toContain(202);
-    const row = (n: number) => 3 + used.indexOf(n);
-    expect([cell(row(no('NO_HEADER')), 6), cell(row(no('NO_HEADER')), 7)]).toEqual([C.NO_HEADER.text, 4]);
-    expect([cell(row(201), 6), cell(row(201), 7)]).toEqual(['הערה ידנית', 3]);
-    expect(errors).toEqual([]);
   });
 });
 
