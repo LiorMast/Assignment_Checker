@@ -9,7 +9,7 @@ import { gradeOf } from '../grader/grade';
 import { writeWorkbook } from '../grader/output';
 import type { StudentResult } from '../grader/types';
 import { ex1Results, makeDataRoot } from './test-fixtures';
-import { startTestServer } from './test-server';
+import { startTestServer, type TestServer } from './test-server';
 
 const ex = exercises.ex1;
 const no = (key: keyof typeof C) => C[key].no;
@@ -67,13 +67,24 @@ async function recordToasts(page: Page): Promise<() => Promise<string[]>> {
 const fromAnotherDevice = (toasts: string[]) => toasts.filter((t) => t.includes('במכשיר אחר'));
 
 test.describe('grades tab', () => {
+  // A test that times out never reaches its own `finally`: the servers it started are stopped here too.
+  const servers: TestServer[] = [];
+  const startServer = async (root: string) => {
+    const server = await startTestServer(root);
+    servers.push(server);
+    return server;
+  };
+  test.afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => s.stop()));
+  });
+
   test('edits made in the page are saved and applied', async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
     // The screenshot the fixture writes, named on the result as the reporter does.
     const results = ex1Results();
     results[0].screenshot = 'cgroup01.jpg';
     writeResults(root, results);
-    const server = await startTestServer(root);
+    const server = await startServer(root);
     try {
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
@@ -185,7 +196,7 @@ test.describe('grades tab', () => {
 
   test("new results don't discard changes not yet saved", async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
-    const server = await startTestServer(root);
+    const server = await startServer(root);
     let release = () => {};
     try {
       const errors: string[] = [];
@@ -253,7 +264,7 @@ test.describe('grades tab', () => {
       if (String(row.getCell(5).value ?? '') === 'cgroup01' || String(row.getCell(1).value ?? '') === 'cgroup01') row.getCell(3).value = `${no('NO_HEADER')},${no('FEW_BOXES')}`;
     }
     await workbook.xlsx.writeFile(file);
-    const server = await startTestServer(root);
+    const server = await startServer(root);
     try {
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
@@ -280,7 +291,7 @@ test.describe('grades tab', () => {
 
   test('an edit saved on another device is loaded, and the undo history is cleared', async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
-    const server = await startTestServer(root);
+    const server = await startServer(root);
     try {
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
@@ -306,7 +317,7 @@ test.describe('grades tab', () => {
 
   test('a refused save: the server value wins for that group, the other changes are saved', async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
-    const server = await startTestServer(root);
+    const server = await startServer(root);
     let release = () => {};
     try {
       const errors: string[] = [];
@@ -353,7 +364,7 @@ test.describe('grades tab', () => {
 
   test("the echo of the page's own save is no change: undo still works", async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
-    const server = await startTestServer(root);
+    const server = await startServer(root);
     try {
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
@@ -400,7 +411,7 @@ test.describe('grades tab', () => {
 
   test('a save that failed is retried', async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
-    const server = await startTestServer(root);
+    const server = await startServer(root);
     try {
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
