@@ -794,7 +794,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     const c = state.changes;
     if (c) {
       const buttons: HTMLButtonElement[] = [];
-      const busy = (on: boolean) => buttons.forEach((b) => (b.disabled = on));
+      // Both write grades.xlsx: not while Excel has it open (the note above says to close it; closing it reloads this).
+      const busy = (on: boolean) => buttons.forEach((b) => (b.disabled = on || state.open));
       const importChanges = async () => {
         busy(true);
         try {
@@ -822,6 +823,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
         buttons.push(el('button', { class: 'btn small primary', type: 'button', 'data-k': 'excel-import', onclick: () => void importChanges() }, 'ייבוא השינויים'));
       }
       buttons.push(el('button', { class: 'btn small danger', type: 'button', 'data-k': 'excel-discard', onclick: () => void discard() }, 'ביטול השינויים ב-Excel'));
+      busy(false);
       parts.push(
         el('strong', {}, 'בקובץ grades.xlsx יש שינויים שנעשו ב-Excel'),
         el(
@@ -889,6 +891,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     onChanged(what) {
       if (what === 'edits') sync.onRemoteEdits();
       else if (what === 'results') sync.onNewResults();
+      else if (what === 'excel') void sync.reload(); // grades.xlsx opened or closed in Excel: the banner
     },
     onRebuild(e) {
       if (e.state === 'pending') {

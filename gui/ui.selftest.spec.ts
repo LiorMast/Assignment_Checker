@@ -289,6 +289,41 @@ test.describe('grades tab', () => {
     }
   });
 
+  test('while grades.xlsx is open in Excel, import and discard wait until it is closed', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const file = path.join(root, 'results', 'ex1', 'grades.xlsx');
+    await writeWorkbook(file, ex, ex1Results());
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(file);
+    const sheet = workbook.getWorksheet(ex.sheetName)!;
+    for (let i = 3; i <= sheet.rowCount; i++) {
+      const row = sheet.getRow(i);
+      if (String(row.getCell(5).value ?? '') === 'cgroup01') row.getCell(3).value = `${no('NO_HEADER')},${no('FEW_BOXES')}`;
+    }
+    await workbook.xlsx.writeFile(file);
+    const lock = path.join(root, 'results', 'ex1', '~$grades.xlsx');
+    fs.writeFileSync(lock, '');
+    const server = await startServer(root);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${server.url}/#/ex/ex1/grades`);
+    const banner = page.locator('#excel');
+    await expect(banner).toContainText('פתוח ב-Excel');
+    const importButton = banner.getByRole('button', { name: 'ייבוא השינויים' });
+    const discardButton = banner.getByRole('button', { name: 'ביטול השינויים ב-Excel' });
+    await expect(importButton).toBeDisabled();
+    await expect(discardButton).toBeDisabled();
+    // Excel closed: the banner is read again and the buttons work.
+    fs.rmSync(lock);
+    await expect(banner).not.toContainText('פתוח ב-Excel', { timeout: 10_000 });
+    await expect(importButton).toBeEnabled();
+    await expect(discardButton).toBeEnabled();
+    await importButton.click();
+    await expect(banner).toBeHidden();
+    expect(readEdits(root)?.groups?.cgroup01?.flags?.[no('BOX_NO_LIST')]).toBeNull();
+    expect(errors).toEqual([]);
+  });
+
   test('an edit saved on another device is loaded, and the undo history is cleared', async ({ page }, info) => {
     const root = makeDataRoot(info.outputPath('data'));
     const server = await startServer(root);
@@ -548,6 +583,48 @@ test.describe('group page', () => {
     await block.getByRole('button', { name: 'מחיקת ההגשה הידנית' }).click();
     await expect(block.locator('[data-role="manual-zip"]')).toHaveCount(0);
     expect(fs.existsSync(path.join(root, 'manual-submissions', 'ex1', 'cgroup01'))).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test("each exercise's block offers that exercise's own members; saving it unchanged keeps the split", async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    // D was in cgroup01 in ex1 (and graded apart there) and moved to cgroup02 from ex2.
+    const roster = rosterFixture();
+    const d = { name: 'דנה דגן', id: '555555552', email: 'dana.dagan@example.com' };
+    roster.groups[1].students.push(d);
+    roster.moves.push({ student: d, from: 'cgroup01', to: 'cgroup02', exercise: 'ex2', at: '2026-11-20T10:00:00.000Z' });
+    fs.writeFileSync(path.join(root, 'roster.json'), JSON.stringify(roster, null, 2));
+    const members = path.join(root, 'manual-submissions', 'ex1', 'group-members.json');
+    fs.mkdirSync(path.dirname(members), { recursive: true });
+    fs.writeFileSync(members, JSON.stringify({ cgroup01: ['111111118', '222222226'] }));
+    const server = await startTestServer(root);
+    servers.push(server);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+
+    // Each exercise's membership before group-members.json is applied.
+    const detail = await (await fetch(`${server.url}/api/groups/cgroup01`)).json();
+    const base = (ex: string) => detail.exercises.find((e: { exercise: string }) => e.exercise === ex).baseMembers.map((s: { id: string }) => s.id);
+    expect(base('ex1')).toEqual(['111111118', '222222226', '555555552']);
+    expect(base('ex2')).toEqual(['111111118', '222222226']);
+
+    await page.goto(`${server.url}/#/groups/cgroup01`);
+    const ex1 = page.locator('[data-ex="ex1"]');
+    await expect(ex1.locator('input[data-keep]')).toHaveCount(3);
+    await expect(ex1.locator('input[data-keep="111111118"]')).toBeChecked();
+    await expect(ex1.locator('input[data-keep="222222226"]')).toBeChecked();
+    await expect(ex1.locator('input[data-keep="555555552"]')).not.toBeChecked();
+    await expect(page.locator('[data-ex="ex2"] input[data-keep]')).toHaveCount(2);
+    // Saving ex1 as it is keeps D graded apart there.
+    const saved = page.waitForResponse((r) => r.url().includes('/api/exercises/ex1/group-members'));
+    await ex1.getByRole('button', { name: 'שמירת חברי הקבוצה' }).click();
+    expect((await saved).status()).toBe(200);
+    expect(JSON.parse(fs.readFileSync(members, 'utf8'))).toEqual({ cgroup01: ['111111118', '222222226'] });
+
+    // cgroup02 had one student in ex1 (D joined it later): nothing to split there.
+    await page.goto(`${server.url}/#/groups/cgroup02`);
+    await expect(page.locator('[data-ex="ex2"] input[data-keep]')).toHaveCount(2);
+    await expect(page.locator('[data-ex="ex1"] input[data-keep]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 

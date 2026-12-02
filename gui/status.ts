@@ -3,13 +3,13 @@ import path from 'node:path';
 import { exercises } from '../exercises/registry';
 import { applyEdits, loadEdits } from '../grader/edits';
 import { gradeOf } from '../grader/grade';
-import { groupsFile, manualDir, resultsDir, submissionsDir, workDir } from '../grader/paths';
+import { groupsFile, manifestPath, manualDir, resultsDir, submissionsDir, workDir } from '../grader/paths';
 import { manualFolderId } from '../grader/prepare';
 import { findGroup } from '../grader/mail-parse';
 import { studentRows, type StudentRow } from '../grader/output';
-import { loadExerciseRoster, loadRoster, loadRosterFile, ROSTER_JSON, type RosterStudent } from '../grader/roster';
-import { studentKey } from '../grader/roster-file';
-import { loadSchedule } from '../grader/schedule';
+import { loadExerciseRoster, loadRoster, loadRosterFile, ROSTER_JSON, type Roster, type RosterStudent } from '../grader/roster';
+import { membershipAt, rosterFromGroups, studentKey } from '../grader/roster-file';
+import { exerciseOrder, loadSchedule } from '../grader/schedule';
 import type { GroupRecord, StudentResult } from '../grader/types';
 
 /** Why a step should be run again (Hebrew, shown on the exercise's card). */
@@ -107,14 +107,15 @@ export function rerunHints(exercise: string): Hint[] {
       if (mtime(path.join(manual, name)) > groups) hints.push({ step: 'fetch', reason: `${label} עודכן אחרי הורדת המיילים` });
     }
   }
-  const results = mtime(path.join(resultsDir(exercise), 'results.json'));
+  // A grade run starts by writing the manifest of what it grades (results.json is also rewritten by every report rebuild).
+  const graded = mtime(manifestPath(exercise));
   for (const folder of manualFolders(exercise)) {
     const dir = path.join(manual, folder);
     const zips = zipsIn(dir);
     if (!zips.length && fs.existsSync(path.join(dir, 'links.txt'))) {
       hints.push({ step: 'fetch', group: folder, reason: `הודבק links.txt ל-${folder}; רק הורדת המיילים מורידה את ה-zip` });
     }
-    if (results && zips.some((z) => mtime(path.join(dir, z)) > results)) {
+    if (zips.some((z) => mtime(path.join(dir, z)) > graded)) {
       hints.push({ step: 'grade', group: folder, reason: `נוסף zip ידני ל-${folder} אחרי הבדיקה האחרונה` });
     }
   }
@@ -210,6 +211,8 @@ export interface GroupExercise {
   title: string;
   /** The group's students in this exercise (roster history and students graded apart applied). */
   members: RosterStudent[];
+  /** The group's students in this exercise before group-members.json is applied: whom the "graded apart" fix can choose from. */
+  baseMembers: RosterStudent[];
   /** The applied result (hand edits included). */
   result?: StudentResult;
   /** null: the submission has a result but no grade (not graded). */
@@ -258,6 +261,12 @@ function screenshotOf(exercise: string, id: string, result?: StudentResult): str
   return file && `/files/results/${encodeURIComponent(exercise)}/screenshots/${encodeURIComponent(file)}`;
 }
 
+/** The roster as the exercise has it before group-members.json is applied (roster.json's history; else groups.xlsx). */
+export async function baseRoster(exercise: string): Promise<Roster | undefined> {
+  const file = loadRosterFile();
+  return file ? rosterFromGroups(membershipAt(file, exercise, exerciseOrder())) : loadRoster();
+}
+
 /** The group's students now: roster.json (else groups.xlsx); for a student ID, that student alone. */
 async function currentStudents(group: string): Promise<RosterStudent[]> {
   const file = loadRosterFile();
@@ -271,8 +280,10 @@ export async function groupDetail(group: string): Promise<GroupDetail> {
   const exercisesOut: GroupExercise[] = [];
   for (const key of exerciseKeys()) {
     let members: RosterStudent[] = [];
+    let baseMembers: RosterStudent[] = [];
     try {
       members = (await loadExerciseRoster(key, () => {}))?.groups.get(group) ?? [];
+      baseMembers = (await baseRoster(key))?.groups.get(group) ?? [];
     } catch {
       /* unreadable roster or group-members.json: no members shown */
     }
@@ -294,6 +305,7 @@ export async function groupDetail(group: string): Promise<GroupDetail> {
       exercise: key,
       title: exercises[key]?.title ?? loadSchedule().find((e) => e.key === key)?.title ?? key,
       members,
+      baseMembers,
       ...(result ? { result, grade: result.graded ? (gradeOf(result) ?? null) : null } : {}),
       ...(record ? { record } : {}),
       ...(zip || links !== undefined ? { manual: { ...(zip ? { zip } : {}), ...(links !== undefined ? { links } : {}) } } : {}),

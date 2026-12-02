@@ -15,6 +15,11 @@ import { loadAutomaticResults, type Rebuilder } from '../rebuild';
 
 const BUSY = new HttpError(409, 'התרגיל בטיפול כרגע (בדיקה, הורדה או בניית דוחות). נסו שוב בעוד רגע.');
 
+/** Writing over grades.xlsx while Excel has it open (`~$grades.xlsx`) would fail or be lost when Excel saves. */
+function refuseWhileOpen(key: string): void {
+  if (fs.existsSync(path.join(resultsDir(key), '~$grades.xlsx'))) throw new HttpError(409, 'grades.xlsx פתוח ב-Excel. סגרו אותו ונסו שוב.');
+}
+
 function exerciseOf(key: string) {
   const info = exercises[exerciseParam(key)];
   if (!info) throw new HttpError(404, 'אין תרגיל כזה');
@@ -89,6 +94,7 @@ export function registerGradesApi(router: Router, hub: EventHub, rebuilder: Rebu
   router.add('POST', '/api/exercises/:ex/excel-import', async (_req, res, params) => {
     const info = exerciseOf(params.ex);
     if (lockedBy(info.key)) throw BUSY;
+    refuseWhileOpen(info.key);
     const results = loadAutomaticResults(info.key);
     const edits = currentEdits(info.key);
     const state = await excelState(info.key, results, edits);
@@ -113,7 +119,9 @@ export function registerGradesApi(router: Router, hub: EventHub, rebuilder: Rebu
   router.add('POST', '/api/exercises/:ex/rebuild', async (req, res, params) => {
     const info = exerciseOf(params.ex);
     const body = await readJson<{ overwriteExcel?: unknown }>(req);
-    sendJson(res, 200, summary(await rebuilder.runNow(info.key, { overwriteExcel: isObject(body) && body.overwriteExcel === true })));
+    const overwriteExcel = isObject(body) && body.overwriteExcel === true;
+    if (overwriteExcel) refuseWhileOpen(info.key);
+    sendJson(res, 200, summary(await rebuilder.runNow(info.key, { overwriteExcel })));
   });
 
   router.add('GET', '/api/exercises/:ex/publish.xlsx', async (_req, res, params) => {

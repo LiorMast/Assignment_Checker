@@ -21,7 +21,7 @@ export interface JobSummary {
 
 /** What the server pushes to open pages over /api/events. */
 export type GuiEvent =
-  | { type: 'changed'; what: 'results' | 'edits' | 'roster' | 'submissions' | 'fixes'; exercise?: string }
+  | { type: 'changed'; what: 'results' | 'edits' | 'roster' | 'submissions' | 'fixes' | 'excel'; exercise?: string }
   | { type: 'job'; job: JobSummary }
   | { type: 'job-line'; id: string; line: string }
   | { type: 'rebuild'; exercise: string; state: 'pending' | 'done' | 'blocked' | 'failed'; message?: string };
@@ -90,6 +90,8 @@ function watchedFiles(): Watched[] {
       { file: manualDir(exercise), what: 'submissions', exercise },
       { file: groupMembersFile(exercise), what: 'fixes', exercise },
       { file: path.join(manualDir(exercise), 'mail-groups.json'), what: 'fixes', exercise },
+      // Excel's lock file: grades.xlsx was opened or closed in Excel (the grades tab's banner).
+      { file: path.join(resultsDir(exercise), '~$grades.xlsx'), what: 'excel', exercise },
     );
   }
   return list;

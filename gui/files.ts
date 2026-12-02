@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
-import { findGroup } from '../grader/mail-parse';
 import { resultsDir, submissionsDir, workDir } from '../grader/paths';
 import { loadManifest, manualFolderId } from '../grader/prepare';
 import { exerciseParam, HttpError, type Router } from './http';
@@ -141,7 +140,8 @@ export function registerFileRoutes(router: Router): void {
   });
   router.add('GET', '/files/mail/:ex/:group', (_req, res, params) => {
     const ex = exerciseParam(params.ex);
-    if (findGroup(params.group) !== params.group) throw new HttpError(404, 'אין קבוצה כזו');
+    // A group's mail, or the own mail of a student graded apart (.mail/<ID>.txt).
+    if (manualFolderId(params.group) !== params.group) throw new HttpError(404, 'אין קבוצה כזו');
     serveFrom(res, path.join(submissionsDir(ex), '.mail'), `${params.group}.txt`, { type: 'text/plain; charset=utf-8' });
   });
 }

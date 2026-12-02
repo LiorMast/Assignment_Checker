@@ -4,13 +4,11 @@ import { writeFileAtomic } from '../../grader/files';
 import { findGroup } from '../../grader/mail-parse';
 import { manualDir } from '../../grader/paths';
 import { manualFolderId } from '../../grader/prepare';
-import { groupMembersFile, loadRoster, loadRosterFile, type Roster } from '../../grader/roster';
-import { membershipAt, rosterFromGroups } from '../../grader/roster-file';
-import { exerciseOrder } from '../../grader/schedule';
+import { groupMembersFile } from '../../grader/roster';
 import type { EventHub } from '../events';
 import { safeJoin } from '../files';
 import { exerciseParam, HttpError, readJson, readRaw, sendJson, type Router } from '../http';
-import { groupDetail, isGroupParam, submissionRows } from '../status';
+import { baseRoster, groupDetail, isGroupParam, submissionRows } from '../status';
 
 const MAX_ZIP = 100_000_000;
 const MAX_LINKS = 100_000;
@@ -47,12 +45,6 @@ function readMap<T>(file: string): Record<string, T> {
 function writeMap(file: string, map: Record<string, unknown>): void {
   if (Object.keys(map).length) writeFileAtomic(file, JSON.stringify(map, null, 2) + '\n');
   else fs.rmSync(file, { force: true });
-}
-
-/** The roster as the exercise has it before group-members.json is applied. */
-async function baseRoster(exercise: string): Promise<Roster | undefined> {
-  const file = loadRosterFile();
-  return file ? rosterFromGroups(membershipAt(file, exercise, exerciseOrder())) : loadRoster();
 }
 
 /** The group page's API: the group across exercises, and the per-exercise fixes that write the existing files in manual-submissions/. */
@@ -124,9 +116,15 @@ export function registerGroupsApi(router: Router, hub: EventHub): void {
     const id = folderParam(params.id);
     const body = await readJson<{ text?: unknown }>(req, MAX_LINKS + 1000);
     if (!isObject(body) || typeof body.text !== 'string' || body.text.length > MAX_LINKS) throw badBody();
-    const file = path.join(manualDir(ex), id, 'links.txt');
+    const folder = safeJoin(manualDir(ex), id);
+    if (!folder) throw badBody();
+    const file = path.join(folder, 'links.txt');
     if (body.text.trim()) writeFileAtomic(file, body.text);
-    else fs.rmSync(file, { force: true });
+    else {
+      fs.rmSync(file, { force: true });
+      // An emptied folder would still count as a hand-added submission.
+      if (fs.existsSync(folder) && !fs.readdirSync(folder).length) fs.rmdirSync(folder);
+    }
     sendJson(res, 200, { links: body.text.trim() ? body.text : null });
     hub.broadcast({ type: 'changed', what: 'submissions', exercise: ex });
   });

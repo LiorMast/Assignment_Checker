@@ -2,7 +2,8 @@ import { test, expect } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import ExcelJS from 'exceljs';
 import { C } from '../exercises/ex1/comments';
-import { GRADES_HASH_FILE } from '../grader/output';
+import { exercises } from '../exercises/registry';
+import { GRADES_HASH_FILE, writeGradesWorkbook } from '../grader/output';
 import { sha256 } from '../grader/files';
 import fs from 'node:fs';
 import http, { type IncomingMessage } from 'node:http';
@@ -13,7 +14,7 @@ import { Readable } from 'node:stream';
 import { safeJoin } from './files';
 import { HttpError, isAllowedHost, readJson, readRaw, Router } from './http';
 import { requestHandler, wslNatHint } from './server';
-import { makeDataRoot, rosterFixture, writeGroupsXlsx } from './test-fixtures';
+import { ex1Results, makeDataRoot, rosterFixture, writeGroupsXlsx } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
 
 /** A GET with a Host header of our choosing (fetch doesn't let you set Host). */
@@ -159,6 +160,13 @@ test.describe('server', () => {
     expect(await res.text()).toContain('cgroup01');
     expect((await fetch(`${server.url}/files/mail/ex1/cgroup99`)).status).toBe(404);
     expect((await fetch(`${server.url}/files/mail/ex1/..%2Fx`)).status).toBe(404);
+    // A student graded apart has a mail of their own, under their ID.
+    fs.writeFileSync(path.join(dataRoot, 'submissions', 'ex1', '.mail', '222222226.txt'), 'המייל של 222222226');
+    const own = await fetch(`${server.url}/files/mail/ex1/222222226`);
+    expect(own.status).toBe(200);
+    expect(await own.text()).toBe('המייל של 222222226');
+    expect((await fetch(`${server.url}/files/mail/ex1/2222222`)).status).toBe(404);
+    expect((await fetch(`${server.url}/files/mail/ex1/222222226.txt`)).status).toBe(404);
   });
 
   test('events report a change', async () => {
@@ -522,6 +530,77 @@ test.describe('grades api', () => {
   });
 });
 
+test.describe('excel changes and re-grades', () => {
+  const servers: TestServer[] = [];
+  test.afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => s.stop()));
+  });
+  const BOX = C.BOX_NO_LIST.no;
+
+  /** A data root whose grades.xlsx (written before the hash file existed) had BOX_NO_LIST taken out of cgroup01 in Excel, then 444444442 was re-graded. */
+  async function setup(root: string) {
+    const dir = path.join(root, 'results', 'ex1');
+    await writeGradesWorkbook(dir, exercises.ex1, ex1Results(), undefined, false);
+    fs.rmSync(path.join(dir, GRADES_HASH_FILE));
+    const file = path.join(dir, 'grades.xlsx');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(file);
+    const sheet = workbook.getWorksheet(exercises.ex1.sheetName)!;
+    for (let i = 3; i <= sheet.rowCount; i++) {
+      const row = sheet.getRow(i);
+      if (String(row.getCell(5).value ?? '') === 'cgroup01') row.getCell(3).value = `${C.NO_HEADER.no},${C.FEW_BOXES.no}`;
+    }
+    await workbook.xlsx.writeFile(file);
+    const regraded = ex1Results();
+    regraded[2].flags.push({ key: 'NO_RTL', no: C.NO_RTL.no, text: C.NO_RTL.text, points: C.NO_RTL.points });
+    fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(regraded, null, 2));
+    return { dir, file };
+  }
+  const sheetNumbers = async (file: string) => {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(file);
+    const sheet = workbook.getWorksheet(exercises.ex1.sheetName)!;
+    const out: Record<string, string> = {};
+    for (let i = 3; i <= sheet.rowCount; i++) {
+      const row = sheet.getRow(i);
+      const key = String(row.getCell(5).value ?? '') || String(row.getCell(1).value ?? '');
+      if (key) out[key] = String(row.getCell(3).value ?? '');
+    }
+    return out;
+  };
+
+  test('the banner and the import have only what Excel changed; the re-grade stays', async ({}, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const { file } = await setup(root);
+    const server = await startTestServer(root);
+    servers.push(server);
+    const grades = await (await fetch(`${server.url}/api/exercises/ex1/grades`)).json();
+    expect(grades.excel).toEqual({ open: false, changes: { groups: [{ name: 'cgroup01', removed: [BOX], added: [] }], comments: [], warnings: [] } });
+    const res = await fetch(`${server.url}/api/exercises/ex1/excel-import`, { method: 'POST', headers: GRADER, body: '{}' });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'manual-submissions', 'ex1', 'grade-edits.json'), 'utf8'))).toEqual({ version: 1, groups: { cgroup01: { flags: { [BOX]: null } } } });
+    const numbers = await sheetNumbers(file);
+    expect(numbers['cgroup01']).toBe(`${C.NO_HEADER.no},${C.FEW_BOXES.no}`);
+    expect(numbers['444444442']).toBe(String(C.NO_RTL.no));
+  });
+
+  test('import and discard are refused while grades.xlsx is open in Excel', async ({}, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const { dir, file } = await setup(root);
+    fs.writeFileSync(path.join(dir, '~$grades.xlsx'), '');
+    const before = fs.readFileSync(file);
+    const server = await startTestServer(root);
+    servers.push(server);
+    for (const [route, body] of [['excel-import', {}], ['rebuild', { overwriteExcel: true }]] as const) {
+      const res = await fetch(`${server.url}/api/exercises/ex1/${route}`, { method: 'POST', headers: GRADER, body: JSON.stringify(body) });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toMatch(/[א-ת]/);
+    }
+    expect(fs.existsSync(path.join(root, 'manual-submissions', 'ex1', 'grade-edits.json'))).toBe(false);
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+  });
+});
+
 test.describe('roster api', () => {
   test.describe.configure({ mode: 'default' });
   let server: TestServer;
@@ -794,6 +873,22 @@ test.describe('group page api', () => {
     expect(fs.readdirSync(manual('222222226'))).toEqual(['_.._evil.zip']);
   });
 
+  test('a rebuild keeps the re-grade hint; a grade run clears it', async () => {
+    const graded = () => hints().then((list) => list.filter((h) => h.step === 'grade').map((h) => h.group).sort());
+    expect(await graded()).toEqual(['222222226', 'cgroup01']);
+    // A save in the grades tab rebuilds the reports (results.json is written again), but grades nothing.
+    const rebuild = await fetch(`${server.url}/api/exercises/ex1/rebuild`, { method: 'POST', headers: JSON_HEADERS, body: '{}' });
+    expect(rebuild.status).toBe(200);
+    expect(fs.statSync(path.join(dataRoot, 'results', 'ex1', 'results.json')).mtimeMs).toBeGreaterThan(fs.statSync(manual('cgroup01', 'b.zip')).mtimeMs);
+    expect(await graded()).toEqual(['222222226', 'cgroup01']);
+    // A grade run starts by writing the manifest of what it grades.
+    const manifest = path.join(dataRoot, '.work', 'ex1', 'manifest.json');
+    fs.writeFileSync(manifest, '[]');
+    const later = new Date(Date.now() + 1000);
+    fs.utimesSync(manifest, later, later);
+    expect(await graded()).toEqual([]);
+  });
+
   test('an aborted upload leaves no temp file', async () => {
     const folder = manual('cgroup02');
     await new Promise<void>((resolve) => {
@@ -817,6 +912,15 @@ test.describe('group page api', () => {
     expect((await del('cgroup03')).status).toBe(200);
     expect(fs.existsSync(manual('cgroup03'))).toBe(false);
     expect((await del('cgroup03')).status).toBe(404);
+    // Clearing links.txt leaves no empty folder behind (it would show as a hand-added submission).
+    expect((await put('manual/cgroup04/links', { text: 'https://proj.ruppin.ac.il/cgroup04/a.zip' })).status).toBe(200);
+    expect((await put('manual/cgroup04/links', { text: '  ' })).status).toBe(200);
+    expect(fs.existsSync(manual('cgroup04'))).toBe(false);
+    // A folder that still holds a zip stays.
+    expect((await put('manual/cgroup01/links', { text: 'https://proj.ruppin.ac.il/cgroup01/a.zip' })).status).toBe(200);
+    expect((await put('manual/cgroup01/links', { text: '' })).status).toBe(200);
+    expect(fs.existsSync(manual('cgroup01', 'b.zip'))).toBe(true);
+    expect(fs.existsSync(manual('cgroup01', 'links.txt'))).toBe(false);
     // Names that are not a group or a student ID never reach the file system.
     expect((await del('..%2F')).status).toBe(400);
     expect((await del('..%2F..%2Fresults')).status).toBe(400);

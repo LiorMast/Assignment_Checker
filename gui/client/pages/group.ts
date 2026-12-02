@@ -172,8 +172,9 @@ function hintButton(ctx: Ctx, ex: string, h: Hint): HTMLElement {
   return el('li', { 'data-step': h.step }, button, ' ', h.reason);
 }
 
+/** The exercise's own students (before any is graded apart): the group's current students may differ in an earlier exercise. */
 function keepFixer(ctx: Ctx, x: GroupExercise): HTMLElement {
-  const students = ctx.detail.students;
+  const students = x.baseMembers;
   const keep = new Set(x.keep ?? students.map((s) => s.id));
   const boxes = students.map((s) => ({ s, box: el('input', { type: 'checkbox', checked: keep.has(s.id), 'data-keep': s.id }) }));
   const save = el('button', { class: 'btn small', type: 'button' }, 'שמירת חברי הקבוצה');
@@ -181,6 +182,7 @@ function keepFixer(ctx: Ctx, x: GroupExercise): HTMLElement {
     const chosen = boxes.filter((b) => b.box.checked).map((b) => b.s.id);
     if (!chosen.length) return toast('יש להשאיר לפחות סטודנט אחד בהגשת הקבוצה');
     void attempt(save, async () => {
+      // null (nobody graded apart) only when every one of the exercise's students is ticked.
       await api('PUT', `/api/exercises/${encodeURIComponent(x.exercise)}/group-members`, { group: ctx.group, keep: chosen.length === students.length ? null : chosen });
       await ctx.reload();
     }, 'נשמר');
@@ -267,7 +269,7 @@ function fixes(ctx: Ctx, x: GroupExercise): HTMLElement {
     'section',
     { class: 'fixes' },
     el('h3', {}, 'תיקונים'),
-    ctx.detail.students.length > 1 && !isStudentId(ctx.group) ? keepFixer(ctx, x) : null,
+    (x.baseMembers.length > 1 || (x.keep && x.baseMembers.length)) && !isStudentId(ctx.group) ? keepFixer(ctx, x) : null,
     !isStudentId(ctx.group) ? sendersFixer(ctx, x) : null,
     manualFixer(ctx, x),
     own.length ? el('ul', { class: 'hints', 'data-role': 'hints' }, own.map((h) => hintButton(ctx, x.exercise, h))) : null,
