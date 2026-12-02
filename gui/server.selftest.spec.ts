@@ -677,7 +677,17 @@ test.describe('roster api input checks', () => {
     expect(garbage.status).toBe(400);
     // The other roster tests upload in another worker: a folder of theirs may exist for a moment.
     await expect.poll(() => tmpDirs().filter((n) => !before.includes(n))).toEqual([]);
-    const huge = await fetch(`${server.url}/api/roster/import/preview`, { method: 'POST', headers: { 'X-Grader': '1', 'Content-Type': xlsxType }, body: Buffer.alloc(10_000_001) });
+    // Declared size only: the server refuses before reading the body (a fetch of the full body can die with EPIPE as the connection closes).
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request(`${server.url}/api/roster/import/preview`, { method: 'POST', headers: { 'X-Grader': '1', 'Content-Type': xlsxType, 'Content-Length': 10_000_001 } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+        req.destroy();
+      });
+      req.on('error', (e) => (e as NodeJS.ErrnoException).code === 'ECONNRESET' || reject(e));
+      req.flushHeaders();
+    });
+    const huge = { status };
     expect(huge.status).toBe(413);
     // The other roster tests upload in another worker: a folder of theirs may exist for a moment.
     await expect.poll(() => tmpDirs().filter((n) => !before.includes(n))).toEqual([]);
