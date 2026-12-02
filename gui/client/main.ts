@@ -103,7 +103,10 @@ function render(): void {
   $('main').replaceWith(main);
   window.scrollTo(0, 0);
   const done = (result: void | (() => void)) => {
-    if (main.isConnected && typeof result === 'function') cleanup = result;
+    if (typeof result !== 'function') return;
+    // A slow page that finished after the route changed is already gone: clean it up now, so its listeners don't leak.
+    if (main.isConnected) cleanup = result;
+    else result();
   };
   try {
     const result = (route?.page ?? notFound)(main, params);

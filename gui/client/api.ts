@@ -2,17 +2,20 @@
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** The answer's JSON body (e.g. a 409's `{ conflicts }`), when it had one. */
+  readonly data: unknown;
+  constructor(status: number, message: string, data?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.data = data;
   }
 }
 
 /**
  * `api<T>('GET', '/api/overview')`, `api('PUT', path, body)`. A body is sent as JSON, except a Blob
  * (an uploaded file), which is sent as is. A non-2xx answer throws `ApiError` with the server's
- * `{ error }` message; status 0 means the server could not be reached.
+ * `{ error }` message and the body as `data`; status 0 means the server could not be reached.
  */
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { 'X-Grader': '1', Accept: 'application/json' };
@@ -39,7 +42,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   }
   if (!res.ok) {
     const error = data && typeof data === 'object' && 'error' in data ? (data as { error: unknown }).error : undefined;
-    throw new ApiError(res.status, typeof error === 'string' ? error : `שגיאה ${res.status} ${res.statusText}`.trim());
+    throw new ApiError(res.status, typeof error === 'string' ? error : `שגיאה ${res.status} ${res.statusText}`.trim(), data);
   }
   return data as T;
 }

@@ -1,5 +1,6 @@
 /** The exercise page: its title and the tabs; each tab's content is its own module. */
 import { el } from '../dom';
+import { renderGradesTab } from '../grades/page';
 import { stepsPage } from './steps';
 
 export const EXERCISE_TABS = [
@@ -21,7 +22,7 @@ const pending =
 
 const TAB_PAGES: Record<string, TabPage> = {
   steps: stepsPage,
-  grades: pending('ציונים'),
+  grades: renderGradesTab,
   submissions: pending('הגשות'),
   reports: pending('דוחות'),
 };

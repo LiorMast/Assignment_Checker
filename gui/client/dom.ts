@@ -35,6 +35,15 @@ function flatten(children: Child[]): (Node | string)[] {
   return out;
 }
 
+/** A number (or numeric text) laid out left to right with tabular digits. */
+export const num = (text: string | number, cls = ''): HTMLSpanElement => el('span', { class: `num ${cls}`.trim() }, String(text));
+
+/** "הערה אחת" for one, else "<n> הערות". */
+export const plural = (n: number, one: string, many: string): string => (n === 1 ? one : `${n} ${many}`);
+
+/** Points and grades with at most two decimals. */
+export const fmt = (n: number): string => String(Math.round(n * 100) / 100);
+
 const ICONS = {
   chevron: 'M5 7.5l5 5 5-5',
   external: 'M11 3h6v6M17 3l-8 8M14 12v4H4V6h4',
@@ -92,16 +101,21 @@ export function scheduleRender(fn: () => void): void {
   pending.add(fn);
 }
 
-/** Replaces a node, keeping the focus on the field with the same data-k (and its caret). */
+/**
+ * Replaces a node, keeping the focus on the field with the same data-k (and its caret). A field marked
+ * `data-keep` holds text that is not in the data yet (a note being written): its text is kept too.
+ */
 export function swap(old: Element, next: Element): void {
   const active = document.activeElement as HTMLElement | null;
   const k = active && old.contains(active) ? active.dataset?.k : undefined;
   const field = active as HTMLInputElement | HTMLTextAreaElement | null;
   const caret = k && field && 'selectionStart' in field ? [field.selectionStart, field.selectionEnd] : null;
+  const kept = k && field && 'keep' in field.dataset ? field.value : undefined;
   old.replaceWith(next);
   if (!k) return;
   const target = next.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-k="${CSS.escape(k)}"]`);
   if (!target) return;
+  if (kept !== undefined) target.value = kept;
   target.focus({ preventScroll: true });
   try {
     if (caret && caret[0] !== null && caret[1] !== null) target.setSelectionRange(caret[0], caret[1]);
