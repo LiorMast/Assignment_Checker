@@ -1,0 +1,84 @@
+# Control panel: follow-ups parked during implementation
+
+Minor findings from the per-task and final reviews that were judged safe to leave for later (none changes grades or risks data). Line numbers refer to the code at the time of the review and may have moved.
+
+- Task 3: minor (deferred): comment text compared untrimmed (excel-import.ts:135) — false change if the table text has trailing whitespace
+- Task 3: minor (deferred): "edits reproduce the sheet" asserts the grade only for cgroup02
+- Task 3: minor (deferred): untested paths: duplicate rows, missing row, string numbers, per-unit points, points change, removing a hand-added flag
+- Task 3: minor (deferred): computed grade uses old table points when the sheet's table points also changed (consistent; needs a code comment)
+- Task 3: minor (deferred): excelChangesToEdits can leave an empty `flags: {}`
+- Task 3: minor (deferred): comment above excel-import.ts:162 still describes the old grade rule
+- Task 4: minor (deferred): printSummary lists grades.xlsx even when blocked (output.ts:135)
+- Task 4: minor (deferred): corrupt grades.xlsx → readExcelChanges throws → never self-heals without overwriteExcel (output.ts:65)
+- Task 4: minor (deferred): no tests for `failed` aggregation, hash untouched when blocked, open-before-changed priority
+- Task 4: minor (deferred): duplicated `as unknown as Uint8Array` casts on writeBuffer (output.ts:157)
+- Task 5: minor (deferred): publish test reads ExcelJS internal `_merges` (use cell.master)
+- Task 5: minor (deferred): publish comments order relies on record key order; test sorts before comparing
+- Task 6: minor (deferred): pid 0/-1 in a lock looks alive forever (validate integer > 0, lock.ts:171)
+- Task 6: minor (deferred): fetch-mail creates results/<ex>/ for any ex\d+ name when locking
+- Task 6: minor (deferred): dead `'then' in l` branch in gui/jobs.selftest.spec.ts:342; holder exit listener rejects after resolve
+- Task 6: minor (deferred): no tests for cli/fetch refusing, release-own-only, release on exit, concurrent acquisition
+- Task 6: minor (deferred): SIGINT/SIGTERM leave the lock until the pid dies (stale detection recovers)
+- Task 6: minor (deferred): crashed takeover guard clears after 10 s but retry loop is ~2 s → rare self-healing false "busy" (lock.ts:36-40,72)
+- Task 6: minor (deferred): no fallback when hard links are unsupported (lock.ts:74-76); SIGKILL can orphan a `.lock.<pid>.<rand>` temp
+- Task 7: minor (deferred): rosterImportDiff gives no item for a group missing from the incoming file (empty group stays); ID-less student gaining an ID shows as join+leave; duplicate incoming keys not deduped
+- Task 7: minor (deferred): rosterFileProblem doesn't check duplicate ID-less names; `names` var holds group names (roster-file.ts:72)
+- Task 7: minor (deferred): editStudent can't correct a student who already left (findStudent on current groups)
+- Task 7: minor (deferred): tests thin: chained moves/join-then-leave, input immutability, same-name-different-ID, validation asserts only truthy
+- Task 8: minor (deferred): no tests for saveRosterFile, the malformed roster.json error, or the footer/console wording; unused `footer?` field in the test helper (roster.selftest.spec.ts:417)
+- Task 9: minor (deferred): serveFile uses stream.pipe → fd can stay open on aborted downloads; use stream.pipeline (files.ts:475-477)
+- Task 9: minor (deferred): startTestServer kills the tsx parent only; no SIGTERM handler in main() calling close(); orphan risk (test-server.ts)
+- Task 9: minor (deferred): parseArgs drops a missing --port value silently (server.ts:1417)
+- Task 9: minor (deferred): client render() drops a late page's cleanup without calling it (client/main.ts:365-367)
+- Task 9: minor (deferred): api.ts sends a Blob with its own type — raw uploads must force application/octet-stream (later tasks)
+- Task 9: minor (deferred): router decodes %2F into :params — later routes must validate params like exerciseParam
+- Task 9: minor (deferred): no test that a JSON POST with X-Grader passes the checks; HEAD untested; GUI_REBUILD_DELAY_MS set before anything reads it (Task 13 reads it)
+- Task 9: minor (deferred): 'internal error' is English in a Hebrew UI; 405 lacks Allow header; `localhost.` refused
+- Task 10: minor (deferred): schedule.md re-parsed every 2 s by the watcher and per card (events.ts:273)
+- Task 10: minor (deferred): watcher stats manual-submissions/<ex>/ only — a zip added inside cgroupNN/ raises no event (events.ts)
+- Task 10: minor (deferred): poll failures log every 2 s unthrottled; no tests for watcher teardown or preview redirect success; hints test leaves mail-groups.json in the shared fixture and covers only the fetch row
+- Task 10: minor (deferred): /preview/:ex/:id without trailing slash may not match; client EventSource never closed (fine for SPA)
+- Task 10: minor (deferred): schedule.md unreadable → overview falls back to registry keys only, schedule-only exercises vanish with no client signal; error-card and schedule-fallback paths untested
+- Task 10: minor (deferred): id-less result rows dropped silently (no log); error card shows empty dates
+- Task 11: minor (deferred): stop test uses a single process, not a tree; reads child.pid via private cast (jobs.selftest.spec.ts:523,542)
+- Task 11: minor (deferred): log filename collides for same-kind jobs within one second (jobs.ts:942)
+- Task 11: minor (deferred): unbounded partial-line buffer; unthrottled per-line SSE/log writes (jobs.ts:852-862)
+- Task 11: minor (deferred): group not SIGKILLed after a natural exit → possible orphans (jobs.ts:874)
+- Task 11: minor (deferred): client log race between SSE job event and POST/GET responses (steps.ts:356-358); onEvent listeners registered after awaits may leak on fast navigation (steps.ts:415-446)
+- Task 11: minor (deferred): fetch form always sends prefilled since/deadline even when unchanged (steps.ts:271)
+- Task 11: minor (deferred): start()'s exercise regex relies on the API's typeof check (RegExp.test coerces arrays); selftest silently drops a supplied exercise
+- Task 12: minor (deferred): constructor keeps the caller's edits by reference (viewer cloned + forced version 1) (model.ts:123)
+- Task 12: minor (deferred): ops test gaps (resetGroup keeps checked, deleteComment clears group flags, remove hand-added vs automatic, restore, table-wide points, dismissAll)
+- Task 13: minor (deferred): duplicated failed.map(split(':')) (rebuild.ts:186, grades.ts:108); `as any` toEqual with undefined in excel-import test (spec:404); silent catch in excelState/currentEdits (grades.ts:50,67); sync sha of grades.xlsx per GET; timing-based lock test; repeated `pending` events on busy retries
+- Task 13: minor (deferred): overlap test would pass without the guard (checks statuses + no leftover lock only); POST /rebuild busy → 409 without scheduling a retry
+- Task 14: minor (deferred): download() after a failed flush downloads a stale file (page.ts:1306-1321)
+- Task 14: minor (deferred): loadLoop swallows reload errors; Excel-import toast shows even when the reload failed/deferred (sync.ts:1905-1907, page.ts:1347)
+- Task 14: minor (deferred): a 409 with empty `conflicts` would loop (sync.ts:1809-1814) — server never sends that
+- Task 14: minor (deferred): loadLoop refetches tightly while a save is in flight (sync.ts:1912); sleep-based negative check in test 2
+- Task 14: minor (deferred): page.ts 916 lines (Excel banner / group body could split); hidden grader-data sheet in grades.xlsx is now unread (output.ts DATA_SHEET)
+- Task 14: minor (deferred): gui/jobs.selftest.spec.ts can orphan a test server when a test times out (finally skipped)
+- Task 14: minor (deferred): after 5 refused 409 rounds the status shows a generic save error, not a conflict message (sync.ts:88); fixed sleeps in sync tests
+- Task 15: minor (deferred): every loadRoster error reported as "not a valid xlsx" (roster.ts:90-96)
+- Task 15: minor (deferred): applying zero chosen items rewrites roster.json and clears the xlsxNewer warning (roster.ts:170)
+- Task 15: minor (deferred): baseline apply stores emails without lowercasing (roster.ts:158)
+- Task 15: minor (deferred): stand-in group page offers a move without roster.json → 409 toast (Task 16 replaces it)
+- Task 15: minor (deferred): leftover `huge` wrapper and loose error handling in the 413 test; malformed-incoming only tested on the baseline path
+- Task 16: minor (deferred): keepFixer offers the group's CURRENT students for every exercise block, not that exercise's members → 400 for students not yet members; "all checked" sends keep:null and drops a historic entry (group.ts:419-431)
+- Task 16: minor (deferred): clearing links leaves an empty manual folder that is then listed as "ידנית"
+- Task 16: minor (deferred): aborted-upload test passes vacuously; duplicated isStudentId/webUrl/when; screenshotOf called twice (status.ts:1153); unused ctx in hintButton; unknown group → blank page
+- Task 17: minor (deferred): circular import gui/api/overview.ts ↔ gui/server.ts (safe at load; move isWslNat/lanIPv4 to gui/network.ts)
+- Task 17: minor (deferred): gmailStatus ignores shell-exported GMAIL_* (fetch's loadEnvFile honours them) → may show ✗ while fetch works
+- Task 17: minor (deferred): no semester-table tests for ID-less students, split students, or the per-exercise error catch; server.local only true for 127.0.0.1
+- Task 18: minor (deferred): README names the Excel import button "ייבוא שינויים מ-Excel"; the label is "ייבוא השינויים" (page.ts:822); `--dev` flag undocumented
+- Ruling 17: all other `minor (deferred)` ledger lines are parked as follow-ups (none affects grades or data) — final reviewer triaged them as able to wait.
+
+## Parked by ruling
+
+- Ruling 13: park — job start refused (409, English busyMessage) while a rebuild holds the lock, and the ~1 s tsx-start race with a due rebuild timer — the user retries; no data risk — cost: an occasional failed/refused job start.
+- Ruling 14: park — no UI to add/remove an empty group (plan gap; API ops exist; re-import adds groups) — cost: adding a new group needs groups.xlsx re-import.
+- Ruling 15: park — correcting a student's ID doesn't rewrite group-members.json entries naming the old ID (console warning only) — rare — cost: that exercise's split stops applying until fixed by hand.
+- Ruling 16: park — no automatic rebuild when Excel closes grades.xlsx; results HTML reports not CSP-sandboxed (all escaped today); new-results banner shown even with nothing pending — polish/defence in depth — cost: a manual rebuild click; an extra banner click.
+- Ruling 17: all other `minor (deferred)` ledger lines are parked as follow-ups (none affects grades or data) — final reviewer triaged them as able to wait.
+- Ruling 18: park — the zip re-grade hint uses the manifest time, so a `--group` grade of ANOTHER group (prepare rewrites the whole manifest) also clears a newer hand-added zip's hint — no per-group grading time exists — cost: in that sequence the grader must remember to re-grade the uploaded group.
+- Ruling 19: park — an Excel removal that a later re-grade also made is still listed and blocks the rebuild until imported (import is a no-op) — cost: one extra import click.
+- Ruling 20: park — the design doc's line saying nothing reads the hidden sheet is left as the historical record; CLAUDE.md describes the current behaviour — cost: none.
