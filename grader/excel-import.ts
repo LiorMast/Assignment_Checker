@@ -1,10 +1,18 @@
 import ExcelJS from 'exceljs';
 import type { ExerciseInfo } from '../exercises/registry';
 import { applyEdits, editsProblem, type GradeEdits } from './apply-edits';
+import type { Comment } from './comments';
 import { gradeOf } from './grade';
 import type { StudentResult } from './types';
 
 /** Server-only: reads grades.xlsx after it was edited in Excel and turns the differences into hand edits. */
+
+/**
+ * Name of the hidden sheet in grades.xlsx: rows of [key, JSON chunk] (the chunks of one key joined in order) with
+ * the data the visible sheets were written from: `meta`, `comments` (the exercise's table, before the edits),
+ * `edits` and `result:<group or id>` (each automatic result). Written by this code and by the old grades-viewer page.
+ */
+export const DATA_SHEET = 'grader-data';
 
 export interface ExcelGroupChange {
   name: string;
@@ -61,7 +69,60 @@ const numberOf = (cell: ExcelJS.Cell): number | undefined => {
 
 const sameNumbers = (a: number[], b: number[]) => a.length === b.length && a.every((n, i) => n === b[i]);
 
-/** Compares the sheet of grades.xlsx with the results (with the hand edits so far); lists what Excel changed. */
+/** What grades.xlsx was written from (its hidden sheet): the automatic results, the comments table and the edits. */
+export interface WorkbookBase {
+  automatic: StudentResult[];
+  /** By comment key, as `ExerciseInfo.comments` (the table before the edits). */
+  comments: Record<string, Comment>;
+  edits: GradeEdits | undefined;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isComment = (c: unknown): c is Comment => isObject(c) && typeof c.key === 'string' && typeof c.no === 'number' && typeof c.text === 'string' && typeof c.points === 'number';
+const isResult = (r: unknown): r is StudentResult =>
+  isObject(r) && typeof r.id === 'string' && typeof r.graded === 'boolean' && Array.isArray(r.review) && Array.isArray(r.flags) && r.flags.every((f) => isObject(f) && typeof f.no === 'number' && typeof f.points === 'number');
+
+/**
+ * The hidden sheet of a loaded grades.xlsx; undefined when it is missing, unreadable, or written for another exercise.
+ * It is the merge base for telling what was changed in Excel: the visible sheet was written from it.
+ */
+export function workbookBase(workbook: ExcelJS.Workbook, exercise?: string): WorkbookBase | undefined {
+  const data = workbook.getWorksheet(DATA_SHEET);
+  if (!data) return undefined;
+  const chunks = new Map<string, string>();
+  data.eachRow((row) => {
+    const key = cellValue(row.getCell(1));
+    const chunk = cellValue(row.getCell(2));
+    if (typeof key === 'string') chunks.set(key, (chunks.get(key) ?? '') + (chunk === undefined ? '' : String(chunk)));
+  });
+  try {
+    const meta = JSON.parse(chunks.get('meta') ?? '{}') as unknown;
+    if (exercise && isObject(meta) && meta.exercise !== undefined && meta.exercise !== exercise) return undefined;
+    const comments = JSON.parse(chunks.get('comments') ?? 'null') as unknown;
+    const edits = JSON.parse(chunks.get('edits') ?? 'null') as unknown;
+    if (!Array.isArray(comments) || !comments.every(isComment) || editsProblem(edits)) return undefined;
+    const automatic = [...chunks].filter(([key]) => key.startsWith('result:')).map(([, json]) => JSON.parse(json) as unknown);
+    if (!automatic.every(isResult)) return undefined;
+    return { automatic, comments: Object.fromEntries(comments.map((c) => [c.key, c])), edits: edits as GradeEdits };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The hidden sheet of grades.xlsx (see `workbookBase`). */
+export async function readWorkbookBase(file: string, exercise?: string): Promise<WorkbookBase | undefined> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(file);
+  return workbookBase(workbook, exercise);
+}
+
+/**
+ * Lists what was changed in Excel: the visible sheet of grades.xlsx compared with what it was written from (the
+ * hidden sheet), so a re-grade or an app edit made since is never taken for an Excel change. Only when the hidden
+ * sheet is missing is the sheet compared with `automatic` and `edits` (the current data). The current data also
+ * decide what can be applied: a change for a group that has no result now, or for a comment that is no longer in
+ * the table, is a warning and skipped.
+ */
 export async function readExcelChanges(file: string, exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits): Promise<ExcelChanges> {
   const warnings: string[] = [];
   const workbook = new ExcelJS.Workbook();
@@ -86,7 +147,8 @@ export async function readExcelChanges(file: string, exercise: ExerciseInfo, aut
   }
   const at = (row: ExcelJS.Row, name: string) => (cols[name] ? row.getCell(cols[name]) : undefined);
 
-  const applied = applyEdits(automatic, exercise.comments, edits);
+  const base = workbookBase(workbook, exercise.key) ?? { automatic, comments: exercise.comments, edits };
+  const applied = applyEdits(base.automatic, base.comments, base.edits);
   const table = new Map(Object.values(applied.comments).map((c) => [c.no, c]));
 
   const rows = new Map<string, SheetRow>();
@@ -114,7 +176,7 @@ export async function readExcelChanges(file: string, exercise: ExerciseInfo, aut
     if (comment) {
       const change: ExcelCommentChange = { no: comment.no };
       const text = at(row, 'text') ? textOf(at(row, 'text')!) : '';
-      if (text && text !== comment.text) change.text = text;
+      if (text && text !== comment.text.trim()) change.text = text;
       const points = at(row, 'points') ? numberOf(at(row, 'points')!) : undefined;
       if (!comment.perUnit && points !== undefined && points !== comment.points) change.points = points;
       if (change.text !== undefined || change.points !== undefined) comments.push(change);
@@ -147,12 +209,31 @@ export async function readExcelChanges(file: string, exercise: ExerciseInfo, aut
     }
     if (removed.length || added.length || change.grade !== undefined) groups.push(change);
   }
-  return { groups, comments: comments.sort((a, b) => a.no - b.no), warnings };
+
+  // The changes go on top of the current data: what no longer exists there is skipped.
+  const names = new Set(automatic.map((r) => r.group ?? r.id));
+  const current = new Set(Object.values(applyEdits(automatic, exercise.comments, edits).comments).map((c) => c.no));
+  const applicable: ExcelGroupChange[] = [];
+  for (const change of groups) {
+    if (!names.has(change.name)) {
+      warnings.push(`${change.name}: אין לה תוצאה בבדיקה האחרונה – השינויים שלה ב-Excel דולגו`);
+      continue;
+    }
+    const gone = change.added.filter((n) => !current.has(n));
+    for (const n of gone) warnings.push(`${change.name}: הערה ${n} כבר אינה בטבלת ההערות – דולגה`);
+    const kept = { ...change, added: change.added.filter((n) => current.has(n)) };
+    if (kept.removed.length || kept.added.length || kept.grade !== undefined) applicable.push(kept);
+  }
+  for (const change of comments) if (!current.has(change.no)) warnings.push(`הערה ${change.no} כבר אינה בטבלת ההערות – השינוי בה דולג`);
+  return { groups: applicable, comments: comments.filter((c) => current.has(c.no)).sort((a, b) => a.no - b.no), warnings };
 }
 
 export const isEmptyChanges = (c: ExcelChanges) => c.groups.length === 0 && c.comments.length === 0;
 
-/** The changes as hand edits on top of the existing ones (which are not modified). */
+/**
+ * The changes as hand edits on top of the current ones (which are not modified). `automatic` are the current
+ * automatic results: a removed comment that is automatic now is switched off (null), a hand-added one is dropped.
+ */
 export function excelChangesToEdits(changes: ExcelChanges, edits: GradeEdits | undefined, automatic: StudentResult[]): GradeEdits {
   const result: GradeEdits = structuredClone(edits ?? { version: 1 });
   const byName = new Map(automatic.map((r) => [r.group ?? r.id, new Set(r.flags.map((f) => f.no))]));
@@ -167,8 +248,9 @@ export function excelChangesToEdits(changes: ExcelChanges, edits: GradeEdits | u
     }
     for (const no of change.added) {
       const flags = (group.flags ??= {});
+      // A switched-off automatic flag is switched on again; an automatic one that applies needs nothing.
       if (flags[no] === null) delete flags[no];
-      else flags[no] = {};
+      else if (!automaticNumbers.has(no)) flags[no] ??= {};
     }
     if (change.grade !== undefined) group.grade = change.grade;
   }

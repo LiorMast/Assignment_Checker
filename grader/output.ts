@@ -6,7 +6,7 @@ import { pointsLabel, type Comment } from './comments';
 import { gradeOf, feedbackText } from './grade';
 import { applyEdits, loadEdits, type AppliedEdits, type GradeEdits } from './edits';
 import { writeFileAtomic, sha256 } from './files';
-import { readExcelChanges, isEmptyChanges } from './excel-import';
+import { DATA_SHEET, readExcelChanges, isEmptyChanges } from './excel-import';
 import { loadExerciseRoster, rosterSource, type Roster } from './roster';
 import type { StudentResult } from './types';
 
@@ -189,15 +189,18 @@ function gradeRows(r: StudentResult): GradeRow[] {
   return r.students.map((id) => ({ id, group: r.group, review: r.review }));
 }
 
-/** Name of the hidden sheet in grades.xlsx (automatic results, comments table and edits; nothing reads it now, it is kept for compatibility). */
-export const DATA_SHEET = 'grader-data';
+/**
+ * The hidden sheet of grades.xlsx (automatic results, comments table and edits): the merge base for detecting
+ * changes made in Excel (`readExcelChanges` compares the visible sheet with what it was written from).
+ */
+export { DATA_SHEET };
 /** Excel holds up to 32767 characters in a cell; longer values continue in the next rows under the same key. */
 const CHUNK = 30000;
 
 /**
  * Same layout as the course's grades workbook: students in A–D, comments table in G–I, with the
- * hand edits applied. A hidden sheet holds the automatic results, the comments table and the edits
- * (kept for compatibility; the control panel reads results.json and grade-edits.json instead).
+ * hand edits applied. A hidden sheet (DATA_SHEET) holds the automatic results, the comments table and the
+ * edits it was written from, the merge base for detecting changes made in Excel; keep writing it.
  */
 export async function writeWorkbook(file: string, exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits) {
   writeFileAtomic(file, await workbookBuffer(exercise, automatic, edits));

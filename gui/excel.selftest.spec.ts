@@ -4,11 +4,11 @@ import path from 'node:path';
 import { C } from '../exercises/ex1/comments';
 import { exercises } from '../exercises/registry';
 import { applyEdits } from '../grader/apply-edits';
-import { excelChangesToEdits, isEmptyChanges, readExcelChanges } from '../grader/excel-import';
+import { excelChangesToEdits, isEmptyChanges, readExcelChanges, readWorkbookBase } from '../grader/excel-import';
 import { gradeOf } from '../grader/grade';
 import fs from 'node:fs';
 import { sha256 } from '../grader/files';
-import { GRADES_HASH_FILE, publishWorkbook, writeGradesWorkbook, writeWorkbook } from '../grader/output';
+import { DATA_SHEET, GRADES_HASH_FILE, publishWorkbook, writeGradesWorkbook, writeWorkbook } from '../grader/output';
 import type { GradeEdits } from '../grader/edits';
 import type { StudentResult } from '../grader/types';
 import { ex1Results } from './test-fixtures';
@@ -28,17 +28,25 @@ function rowsOf(sheet: ExcelJS.Worksheet, key: string): ExcelJS.Row[] {
 }
 const setCell = (sheet: ExcelJS.Worksheet, key: string, col: number, value: ExcelJS.CellValue) => rowsOf(sheet, key).forEach((r) => (r.getCell(col).value = value));
 
-async function workbookFile(name: string, edit?: (sheet: ExcelJS.Worksheet) => void) {
+/** Changes grades.xlsx as a grader would in Excel (the grades sheet), or as `edit` gets the whole workbook. */
+async function editInExcel(file: string, edit: (sheet: ExcelJS.Worksheet, workbook: ExcelJS.Workbook) => void) {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(file);
+  edit(workbook.getWorksheet(ex.sheetName)!, workbook);
+  await workbook.xlsx.writeFile(file);
+}
+
+async function workbookFile(name: string, edit?: (sheet: ExcelJS.Worksheet) => void, edits?: GradeEdits) {
   const file = path.join(test.info().outputPath(), name);
-  await writeWorkbook(file, ex, ex1Results());
-  if (edit) {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(file);
-    edit(workbook.getWorksheet(ex.sheetName)!);
-    await workbook.xlsx.writeFile(file);
-  }
+  await writeWorkbook(file, ex, ex1Results(), edits);
+  if (edit) await editInExcel(file, edit);
   return file;
 }
+
+/** A comment as the grader gives it (the automatic flag of a re-grade). */
+const flagOf = (key: keyof typeof C): StudentResult['flags'][number] => ({ key, no: C[key].no, text: C[key].text, points: C[key].points });
+/** cgroup01's comments in Excel: BOX_NO_LIST taken out. */
+const dropBoxNoList = (sheet: ExcelJS.Worksheet) => setCell(sheet, 'cgroup01', 3, `${no('NO_HEADER')},${no('FEW_BOXES')}`);
 
 const editedFile = () =>
   workbookFile('edited.xlsx', (sheet) => {
@@ -99,6 +107,97 @@ test.describe('excel import', () => {
     const edits = excelChangesToEdits({ groups: [{ name: 'cgroup01', removed: [], added: [no('BOX_NO_LIST')] }], comments: [], warnings: [] }, before, results);
     expect(edits.groups!.cgroup01.flags).toEqual({});
     expect(before.groups.cgroup01.flags[no('BOX_NO_LIST')]).toBeNull();
+  });
+
+  test('trailing whitespace in a table text is not a change', async () => {
+    const edits: GradeEdits = { version: 1, comments: { [no('NO_HEADER')]: { text: '  נוסח עם רווחים בקצוות  ' } } };
+    const file = await workbookFile('spaces.xlsx', undefined, edits);
+    const changes = await readExcelChanges(file, ex, ex1Results(), edits);
+    expect(changes).toEqual({ groups: [], comments: [], warnings: [] });
+    // Without the hidden sheet (compared with the current data) too.
+    await editInExcel(file, (_sheet, workbook) => workbook.removeWorksheet(workbook.getWorksheet(DATA_SHEET)!.id));
+    expect(await readExcelChanges(file, ex, ex1Results(), edits)).toEqual({ groups: [], comments: [], warnings: [] });
+  });
+
+  test('a re-grade after the file was written is not an Excel change', async () => {
+    const dir = test.info().outputPath();
+    const file = path.join(dir, 'grades.xlsx');
+    await writeGradesWorkbook(dir, ex, ex1Results(), undefined, false);
+    fs.rmSync(path.join(dir, GRADES_HASH_FILE)); // a grades.xlsx written before the hash file existed
+    // A re-grade: cgroup01 lost a comment, 444444442 got one.
+    const regraded = ex1Results();
+    regraded[0].flags.shift();
+    regraded[2].flags.push(flagOf('NO_RTL'));
+    // The hidden sheet holds what the file was written from.
+    const base = await readWorkbookBase(file, ex.key);
+    expect(base?.automatic).toEqual(ex1Results());
+    expect(base?.edits).toEqual({ version: 1 });
+    expect(Object.keys(base?.comments ?? {})).toEqual(Object.keys(ex.comments));
+    expect(await readWorkbookBase(file, 'ex2')).toBeUndefined();
+    // What the grades tab's banner shows (the hash differs, so the sheet is read).
+    expect(await readExcelChanges(file, ex, regraded, undefined)).toEqual({ groups: [], comments: [], warnings: [] });
+    expect(await writeGradesWorkbook(dir, ex, regraded, undefined, false)).toEqual({ written: true });
+  });
+
+  test("an Excel change and a later re-grade of another group: only Excel's change is reported and imported", async () => {
+    const dir = test.info().outputPath();
+    const file = path.join(dir, 'grades.xlsx');
+    await writeGradesWorkbook(dir, ex, ex1Results(), undefined, false);
+    await editInExcel(file, dropBoxNoList);
+    // 444444442 is re-graded after the Excel save and now gets NO_RTL.
+    const regraded = ex1Results();
+    regraded[2].flags.push(flagOf('NO_RTL'));
+    expect(await writeGradesWorkbook(dir, ex, regraded, undefined, false)).toEqual({ written: false, reason: 'changed' });
+    const changes = await readExcelChanges(file, ex, regraded, undefined);
+    expect(changes).toEqual({ groups: [{ name: 'cgroup01', removed: [no('BOX_NO_LIST')], added: [] }], comments: [], warnings: [] });
+    const edits = excelChangesToEdits(changes, undefined, regraded);
+    expect(edits).toEqual({ version: 1, groups: { cgroup01: { flags: { [no('BOX_NO_LIST')]: null } } } });
+    const applied = applyEdits(regraded, ex.comments, edits).results;
+    expect(applied[0].flags.map((f) => f.no)).toEqual([no('NO_HEADER'), no('FEW_BOXES')]);
+    expect(applied[2].flags.map((f) => f.no)).toEqual([no('NO_RTL')]); // the re-grade stays
+  });
+
+  test('an app edit made after the Excel save is not an Excel change', async () => {
+    const dir = test.info().outputPath();
+    const file = path.join(dir, 'grades.xlsx');
+    const results = ex1Results();
+    await writeGradesWorkbook(dir, ex, results, undefined, false);
+    await editInExcel(file, dropBoxNoList);
+    // Then, in the app: a grade, an automatic comment switched off, a hand-added comment, a table text and a new comment.
+    const app: GradeEdits = {
+      version: 1,
+      comments: { [no('NO_HEADER')]: { text: 'נוסח מהאפליקציה' }, 201: { text: 'הערה ידנית', points: 2 } },
+      groups: { '444444442': { grade: 90, flags: { 201: {} } }, cgroup02: { flags: { [no('NO_RTL')]: null } } },
+    };
+    const changes = await readExcelChanges(file, ex, results, app);
+    expect(changes).toEqual({ groups: [{ name: 'cgroup01', removed: [no('BOX_NO_LIST')], added: [] }], comments: [], warnings: [] });
+    const edits = excelChangesToEdits(changes, app, results);
+    expect(edits).toEqual({ ...app, groups: { ...app.groups, cgroup01: { flags: { [no('BOX_NO_LIST')]: null } } } });
+  });
+
+  test('a change for a group that no longer has a result is a warning and skipped', async () => {
+    const file = await workbookFile('gone.xlsx', (sheet) => {
+      dropBoxNoList(sheet);
+      setCell(sheet, '444444442', 3, `${no('NO_RTL')}`);
+    });
+    const current = ex1Results().slice(0, 2); // 444444442's submission is gone
+    const changes = await readExcelChanges(file, ex, current);
+    expect(changes.groups).toEqual([{ name: 'cgroup01', removed: [no('BOX_NO_LIST')], added: [] }]);
+    expect(changes.warnings).toHaveLength(1);
+    expect(changes.warnings[0]).toContain('444444442');
+    expect(changes.warnings[0]).toMatch(/[א-ת]/);
+  });
+
+  test('without the hidden sheet, the sheet is compared with the current data', async () => {
+    const file = await workbookFile('no-data.xlsx', (sheet) => dropBoxNoList(sheet));
+    await editInExcel(file, (_sheet, workbook) => workbook.removeWorksheet(workbook.getWorksheet(DATA_SHEET)!.id));
+    const regraded = ex1Results();
+    regraded[2].flags.push(flagOf('NO_RTL'));
+    const changes = await readExcelChanges(file, ex, regraded);
+    expect(changes.groups).toEqual([
+      { name: 'cgroup01', removed: [no('BOX_NO_LIST')], added: [] },
+      { name: '444444442', removed: [no('NO_RTL')], added: [] },
+    ]);
   });
 
   test('a grade typed for an ungraded group counts even when it equals the computed grade', async () => {
