@@ -12,7 +12,7 @@ import { Readable } from 'node:stream';
 import { safeJoin } from './files';
 import { HttpError, isAllowedHost, readJson, readRaw, Router } from './http';
 import { requestHandler, wslNatHint } from './server';
-import { makeDataRoot } from './test-fixtures';
+import { makeDataRoot, rosterFixture, writeGroupsXlsx } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
 
 /** A GET with a Host header of our choosing (fetch doesn't let you set Host). */
@@ -518,5 +518,120 @@ test.describe('grades api', () => {
     const grades = await fetch(`${server.url}/api/exercises/ex1/grades.xlsx`);
     expect(grades.status).toBe(200);
     expect(grades.headers.get('content-disposition')).toContain('grades.xlsx');
+  });
+});
+
+test.describe('roster api', () => {
+  test.describe.configure({ mode: 'default' });
+  let server: TestServer;
+  let dataRoot: string;
+  const rosterJson = () => path.join(dataRoot, 'roster.json');
+  const xlsx = () => path.join(dataRoot, 'groups.xlsx');
+  const post = (route: string, body: unknown = {}) => fetch(`${server.url}/api/roster/${route}`, { method: 'POST', headers: GRADER, body: JSON.stringify(body) });
+  const upload = (bytes: Uint8Array) =>
+    fetch(`${server.url}/api/roster/import/preview`, {
+      method: 'POST',
+      headers: { 'X-Grader': '1', 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      body: bytes as BodyInit,
+    });
+  const preview = async () => (await fetch(`${server.url}/api/roster/import/preview`, { method: 'POST', headers: { 'X-Grader': '1' } })).json();
+  const get = async () => (await fetch(`${server.url}/api/roster`)).json();
+
+  test.beforeAll(async () => {
+    // No roster.json yet: only groups.xlsx.
+    dataRoot = makeDataRoot(test.info().outputPath('data'), { roster: false });
+    await writeGroupsXlsx(xlsx(), rosterFixture().groups);
+    server = await startTestServer(dataRoot);
+  });
+  test.afterAll(async () => {
+    await server?.stop();
+  });
+
+  test('baseline import from groups.xlsx creates roster.json', async () => {
+    const before = await get();
+    expect(before.source).toBe('groups.xlsx');
+    expect(before.xlsxNewer).toBe(false);
+    expect(before.current.map((g: any) => g.group)).toEqual(['cgroup01', 'cgroup02']);
+    expect((await post('ops', { ops: [] })).status).toBe(409);
+
+    const p = await preview();
+    expect(p.baseline).toBe(true);
+    expect(p.items).toEqual([]);
+    expect(JSON.stringify(p)).not.toContain('secret');
+    const res = await post('import/apply', { incoming: p.incoming, keys: [], exercise: 'ex1' });
+    expect(res.status).toBe(200);
+    const saved = JSON.parse(fs.readFileSync(rosterJson(), 'utf8'));
+    expect(saved).toMatchObject({ version: 1, importedFrom: 'groups.xlsx', moves: [] });
+    expect(saved.groups).toEqual(rosterFixture().groups);
+    const body = await res.json();
+    expect(body.source).toBe('roster.json');
+    expect(body.order).toContain('ex1');
+    expect(body.defaultExercise).toBe('ex2');
+  });
+
+  test('a later preview lists the differences; apply with one key changes only that', async () => {
+    const groups = rosterFixture().groups;
+    // B moves to cgroup02, C's email is corrected, D is new in a new group.
+    const edited = [
+      { group: 'cgroup01', students: [groups[0].students[0]] },
+      { group: 'cgroup02', students: [{ ...groups[1].students[0], email: 'gal.new@example.com' }, groups[0].students[1]] },
+      { group: 'cgroup03', students: [{ name: 'דנה דור', id: '444444442', email: 'dana@example.com' }] },
+    ];
+    await writeGroupsXlsx(xlsx(), edited);
+    const fresh = new Date(Date.now() + 5000);
+    fs.utimesSync(xlsx(), fresh, fresh);
+    expect((await get()).xlsxNewer).toBe(true);
+
+    const p = await preview();
+    expect(p.baseline).toBe(false);
+    expect(p.items.map((i: any) => i.key).sort()).toEqual(['correct:333333334', 'join:444444442', 'move:222222226', 'newGroup:cgroup03'].sort());
+
+    // The same bytes uploaded give the same preview.
+    const uploaded = await (await upload(fs.readFileSync(xlsx()))).json();
+    expect(uploaded.items.map((i: any) => i.key).sort()).toEqual(p.items.map((i: any) => i.key).sort());
+    expect((await upload(Buffer.from('not an xlsx'))).status).toBe(400);
+
+    const before = fs.readFileSync(rosterJson(), 'utf8');
+    const res = await post('import/apply', { incoming: p.incoming, keys: ['correct:333333334'], exercise: 'ex2' });
+    expect(res.status).toBe(200);
+    const saved = JSON.parse(fs.readFileSync(rosterJson(), 'utf8'));
+    expect(saved.groups.find((g: any) => g.group === 'cgroup02').students[0].email).toBe('gal.new@example.com');
+    expect(saved.groups.map((g: any) => g.group)).toEqual(['cgroup01', 'cgroup02']);
+    expect(saved.groups[0].students).toHaveLength(2);
+    expect(saved.moves).toEqual([]);
+    expect(fs.readFileSync(rosterJson(), 'utf8')).not.toBe(before);
+
+    // A move needs its group; choosing the join without the new group is refused whole.
+    const bad = await post('import/apply', { incoming: p.incoming, keys: ['join:444444442'], exercise: 'ex2' });
+    expect(bad.status).toBe(400);
+    expect(typeof (await bad.json()).error).toBe('string');
+  });
+
+  test('a move from ex2 shows in the roster, and ex1 keeps the old group', async () => {
+    const res = await post('ops', { ops: [{ op: 'moveStudent', key: '222222226', to: 'cgroup02', exercise: 'ex2' }] });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.current.find((g: any) => g.group === 'cgroup02').students.map((s: any) => s.id)).toContain('222222226');
+    expect(body.file.moves).toHaveLength(1);
+    expect(body.file.moves[0]).toMatchObject({ from: 'cgroup01', to: 'cgroup02', exercise: 'ex2' });
+
+    const rebuilt = await fetch(`${server.url}/api/exercises/ex1/rebuild`, { method: 'POST', headers: GRADER, body: '{}' });
+    expect(rebuilt.status).toBe(200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(path.join(dataRoot, 'results', 'ex1', 'students.xlsx'));
+    const rows = new Map<string, string>();
+    workbook.worksheets[0].eachRow((row, n) => {
+      if (n > 1 && row.getCell(3).text) rows.set(row.getCell(3).text, row.getCell(1).text);
+    });
+    expect(rows.get('222222226')).toBe('cgroup01');
+  });
+
+  test('a RosterError is a 400 with its message, and nothing is saved', async () => {
+    const before = fs.readFileSync(rosterJson(), 'utf8');
+    const res = await post('ops', { ops: [{ op: 'addGroup', group: 'cgroup09' }, { op: 'moveStudent', key: '999999999', to: 'cgroup01', exercise: 'ex2' }] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('אינו ברשימה');
+    expect(fs.readFileSync(rosterJson(), 'utf8')).toBe(before);
+    expect((await post('ops', { ops: 'x' })).status).toBe(400);
   });
 });

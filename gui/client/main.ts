@@ -5,6 +5,7 @@
 import { $, el } from './dom';
 import { startJobIndicator } from './job-indicator';
 import { exercisePage as renderExercise } from './pages/exercise';
+import { groupPage, groupsPage } from './pages/groups';
 import { semesterPage } from './pages/semester';
 
 /** Renders a page into its own `main` element; may return a cleanup that runs when the route changes. */
@@ -52,8 +53,8 @@ const ROUTES: Route[] = [
   { pattern: '/ex/:ex', section: 'semester', page: (_main, { ex }) => location.replace(`#/ex/${encodeURIComponent(ex)}/steps`) },
   { pattern: '/ex/:ex/:tab', section: 'semester', page: exercisePage },
   { pattern: '/ex/:ex/:tab/:group', section: 'semester', page: exercisePage },
-  { pattern: '/groups', section: 'groups', page: placeholder('קבוצות', 'כאן תופיע רשימת הקבוצות והסטודנטים.') },
-  { pattern: '/groups/:group', section: 'groups', page: placeholder(({ group }) => group, 'כאן יופיעו הסטודנטים של הקבוצה וההגשות שלה בכל התרגילים.') },
+  { pattern: '/groups', section: 'groups', page: groupsPage },
+  { pattern: '/groups/:group', section: 'groups', page: groupPage },
   { pattern: '/settings', section: 'settings', page: placeholder('הגדרות', 'כאן יופיעו החיבור ל-Gmail, רשימת הקבוצות והכתובות ברשת.') },
 ];
 

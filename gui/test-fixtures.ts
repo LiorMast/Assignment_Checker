@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { C } from '../exercises/ex1/comments';
@@ -85,4 +86,16 @@ export function makeDataRoot(dir: string, opts: { roster?: boolean } = {}): stri
   write('results/ex1/screenshots/cgroup01.jpg', Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0xff, 0xd9]));
   if (opts.roster !== false) write('roster.json', JSON.stringify(rosterFixture(), null, 2) + '\n');
   return root;
+}
+
+/** Writes a groups.xlsx in the real layout (Hebrew headers, a password column), up to three students per group. */
+export async function writeGroupsXlsx(file: string, groups: RosterFile['groups']): Promise<void> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Sheet1');
+  const header = ['שם קבוצה', 'סיסמה קבוצה'];
+  for (let n = 1; n <= 3; n++) header.push(`שם סטודנט ${n}`, `ת.ז. סטודנט ${n}`, `איימל סטודנט ${n}`);
+  sheet.addRow(header);
+  for (const g of groups) sheet.addRow([g.group, 'secret', ...g.students.slice(0, 3).flatMap((s) => [s.name, s.id, s.email])]);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await workbook.xlsx.writeFile(file);
 }

@@ -8,7 +8,7 @@ import { applyEdits, type GradeEdits } from '../grader/apply-edits';
 import { gradeOf } from '../grader/grade';
 import { writeWorkbook } from '../grader/output';
 import type { StudentResult } from '../grader/types';
-import { ex1Results, makeDataRoot } from './test-fixtures';
+import { ex1Results, makeDataRoot, rosterFixture, writeGroupsXlsx } from './test-fixtures';
 import { startTestServer, type TestServer } from './test-server';
 
 const ex = exercises.ex1;
@@ -432,5 +432,70 @@ test.describe('grades tab', () => {
     } finally {
       await server.stop();
     }
+  });
+});
+
+test.describe('groups page', () => {
+  const servers: TestServer[] = [];
+  test.afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => s.stop()));
+  });
+
+  test('import and move a student', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'), { roster: false });
+    await writeGroupsXlsx(path.join(root, 'groups.xlsx'), rosterFixture().groups);
+    const server = await startTestServer(root);
+    servers.push(server);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${server.url}/#/groups`);
+    await expect(page.getByText('רשימת הקבוצות נקראת מ-groups.xlsx')).toBeVisible();
+    await page.locator('#import-card').getByRole('button', { name: 'ייבוא', exact: true }).click();
+    const dialog = page.locator('dialog.import-dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'ייבוא', exact: true }).click();
+    // The list also shows before the import (read from the xlsx): the card going away means the import is done.
+    await expect(page.locator('#import-card')).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('[data-group="cgroup01"]')).toContainText('בר ברק');
+    expect(fs.existsSync(path.join(root, 'roster.json'))).toBe(true);
+
+    // Search narrows the list.
+    await page.getByRole('searchbox').fill('gal.golan');
+    await expect(page.locator('[data-group]')).toHaveCount(1);
+    await page.getByRole('searchbox').fill('');
+    await expect(page.locator('[data-group]')).toHaveCount(2);
+
+    await page.locator('[data-group="cgroup01"] h2 a').click();
+    const card = page.locator('article[data-id="222222226"]');
+    await card.locator('select[name="to"]').selectOption('cgroup02');
+    await card.locator('select[name="exercise"]').selectOption('ex2');
+    await card.getByRole('button', { name: 'העבר' }).click();
+    await expect(page.locator('article[data-id="222222226"]')).toHaveCount(0);
+
+    await page.goto(`${server.url}/#/groups`);
+    await expect(page.locator('[data-group="cgroup02"] li[data-id="222222226"]')).toBeVisible();
+    await expect(page.locator('[data-group="cgroup01"] li[data-id="222222226"]')).toHaveCount(0);
+    const saved = JSON.parse(fs.readFileSync(path.join(root, 'roster.json'), 'utf8'));
+    expect(saved.moves).toHaveLength(1);
+    expect(saved.moves[0]).toMatchObject({ exercise: 'ex2', from: 'cgroup01', to: 'cgroup02' });
+    expect(errors).toEqual([]);
+  });
+
+  test('a newer groups.xlsx shows the warning and the import dialog lists the differences', async ({ page }, info) => {
+    const root = makeDataRoot(info.outputPath('data'));
+    const groups = rosterFixture().groups;
+    await writeGroupsXlsx(path.join(root, 'groups.xlsx'), [groups[0], { group: 'cgroup02', students: [] }]);
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(root, 'groups.xlsx'), later, later);
+    const server = await startTestServer(root);
+    servers.push(server);
+    await page.goto(`${server.url}/#/groups`);
+    await expect(page.locator('.warning')).toContainText('groups.xlsx');
+    await page.getByRole('button', { name: 'ייבוא מ-groups.xlsx' }).click();
+    const dialog = page.locator('dialog.import-dialog');
+    await expect(dialog.locator('input[type=checkbox]')).toHaveCount(1);
+    await expect(dialog).toContainText('עוזב/ת');
+    await expect(dialog.locator('select[name="exercise"]')).toHaveValue('ex2');
   });
 });

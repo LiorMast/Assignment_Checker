@@ -8,6 +8,7 @@ import { buildClient } from './bundle';
 import { registerGradesApi } from './api/grades';
 import { registerJobsApi } from './api/jobs';
 import { registerOverviewApi } from './api/overview';
+import { registerRosterApi } from './api/roster';
 import { EventHub, watchFiles } from './events';
 import { registerFileRoutes, serveFile } from './files';
 import { checkRequest, HttpError, Router, sendJson } from './http';
@@ -100,6 +101,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerOverviewApi(router, hub);
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
+  registerRosterApi(router, hub);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);
 

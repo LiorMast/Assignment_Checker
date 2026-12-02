@@ -388,3 +388,9 @@ main > h1:first-child { margin-bottom: 16px; }
 .group-links .shot:hover { border-color: var(--accent); }
 .group-links .shot img { width: 220px; height: 132px; object-fit: cover; object-position: top; }
 .link-list { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+/* Groups page */
+.import-items { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.import-dialog { width: min(640px, calc(100vw - 32px)); }
+.import-dialog .dlg-foot { grid-template-columns: 1fr auto auto; }
+.tools[hidden] { display: none; }
