@@ -3,6 +3,7 @@ import { PROTOCOL_C } from '../grader/protocol-comments';
 import { COMMENTS_VERSION as ex1Version, C as ex1 } from './ex1/comments';
 import { COMMENTS_VERSION as ex2Version, C as ex2 } from './ex2/comments';
 import { COMMENTS_VERSION as ex3Version, C as ex3 } from './ex3/comments';
+import { COMMENTS_VERSION as ex4Version, C as ex4 } from './ex4/comments';
 
 export interface ExerciseInfo {
   /** The exercise's folder name and command-line name, e.g. ex1. */
@@ -41,5 +42,12 @@ export const exercises: Record<string, ExerciseInfo> = {
     gradeHeader: 'ציון מטלה 3',
     comments: ex3,
     commentsVersion: ex3Version,
+  }),
+  ex4: defineExercise('ex4', {
+    title: 'תרגיל 4 – משחק לוטו: Grid, Flex, Media Query ו-JavaScript',
+    sheetName: 'ציוני מטלה 4',
+    gradeHeader: 'ציון מטלה 4',
+    comments: ex4,
+    commentsVersion: ex4Version,
   }),
 };

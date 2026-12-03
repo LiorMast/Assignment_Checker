@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>לוטו</title>
+    <link rel="stylesheet" href="design.css">
+</head>
+
+<body>
+    <header class="top">
+        <h1>הלוטו שלנו</h1>
+        <div class="money">יתרה: <span id="money">1000</span> ₪</div>
+    </header>
+
+    <main class="game">
+        <section class="boards">
+            <h2>בחרו 6 מספרים</h2>
+            <div class="grid" id="board">
+                <button class="num" onclick="pick(1)">1</button>
+                <button class="num" onclick="pick(2)">2</button>
+                <button class="num" onclick="pick(3)">3</button>
+                <button class="num" onclick="pick(4)">4</button>
+                <button class="num" onclick="pick(5)">5</button>
+                <button class="num" onclick="pick(6)">6</button>
+                <button class="num" onclick="pick(7)">7</button>
+                <button class="num" onclick="pick(8)">8</button>
+                <button class="num" onclick="pick(9)">9</button>
+                <button class="num" onclick="pick(10)">10</button>
+                <button class="num" onclick="pick(11)">11</button>
+                <button class="num" onclick="pick(12)">12</button>
+                <button class="num" onclick="pick(13)">13</button>
+                <button class="num" onclick="pick(14)">14</button>
+                <button class="num" onclick="pick(15)">15</button>
+                <button class="num" onclick="pick(16)">16</button>
+                <button class="num" onclick="pick(17)">17</button>
+                <button class="num" onclick="pick(18)">18</button>
+                <button class="num" onclick="pick(19)">19</button>
+                <button class="num" onclick="pick(20)">20</button>
+                <button class="num" onclick="pick(21)">21</button>
+                <button class="num" onclick="pick(22)">22</button>
+                <button class="num" onclick="pick(23)">23</button>
+                <button class="num" onclick="pick(24)">24</button>
+                <button class="num" onclick="pick(25)">25</button>
+                <button class="num" onclick="pick(26)">26</button>
+                <button class="num" onclick="pick(27)">27</button>
+                <button class="num" onclick="pick(28)">28</button>
+                <button class="num" onclick="pick(29)">29</button>
+                <button class="num" onclick="pick(30)">30</button>
+                <button class="num" onclick="pick(31)">31</button>
+                <button class="num" onclick="pick(32)">32</button>
+                <button class="num" onclick="pick(33)">33</button>
+                <button class="num" onclick="pick(34)">34</button>
+                <button class="num" onclick="pick(35)">35</button>
+                <button class="num" onclick="pick(36)">36</button>
+                <button class="num" onclick="pick(37)">37</button>
+            </div>
+            <h2>בחרו מספר חזק</h2>
+            <div class="grid strong" id="strongBoard">
+                <button class="num" onclick="pickStrong(1)">1</button>
+                <button class="num" onclick="pickStrong(2)">2</button>
+                <button class="num" onclick="pickStrong(3)">3</button>
+                <button class="num" onclick="pickStrong(4)">4</button>
+                <button class="num" onclick="pickStrong(5)">5</button>
+                <button class="num" onclick="pickStrong(6)">6</button>
+                <button class="num" onclick="pickStrong(7)">7</button>
+            </div>
+        </section>
+
+        <aside class="side">
+            <div class="controls">
+                <button id="checkButton" onclick="check()">בדיקת הגרלה</button>
+                <button id="autoButton" onclick="auto()">מזל אוטומטי</button>
+                <button id="endButton" onclick="finish()">סיים הגרלות</button>
+            </div>
+            <p id="status"></p>
+            <p id="picked"></p>
+            <p id="outcome"></p>
+            <p class="legend">המספרים שהוגרלו מסומנים בצהוב על הלוח</p>
+        </aside>
+    </main>
+
+    <script src="lotto.js"></script>
+</body>
+
+</html>

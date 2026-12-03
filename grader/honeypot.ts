@@ -24,7 +24,9 @@ export interface HoneypotToken {
   /** The exact string the hidden directive asks for. */
   text: string;
   /** Where the self-tests plant it in a copy of a reference solution (`plantToken`). */
-  plant: 'html-head' | 'html-class' | 'img-alt' | 'css' | 'any';
+  plant: 'html-head' | 'html-class' | 'img-alt' | 'css' | 'js' | 'any';
+  /** What the self-tests plant when `text` alone does not match `pattern` (e.g. a whole media query). Default: `text`. */
+  plantText?: string;
   /** Overrides the default `tolerantPattern(text)`. */
   pattern?: RegExp;
 }
@@ -131,13 +133,15 @@ export async function checkHoneypot(submission: Pick<Submission, 'rootDir'>, g: 
 /**
  * Plants `token` in the site folder `dir` (a copy of a reference solution) the way an AI following
  * the hidden directive would: in <head>, as the main wrapper's class (HTML and CSS), at the end of
- * every alt, as a CSS comment, or anywhere in the entry page.
+ * every alt, in the CSS or the JavaScript, or anywhere in the entry page.
  */
 export function plantToken(dir: string, entry: string, token: HoneypotToken) {
   const files = listFiles(dir);
   const pages = files.filter((f) => /\.html?$/i.test(f));
   const css = files.find((f) => /\.css$/i.test(f));
+  const js = files.find((f) => /\.js$/i.test(f));
   const entryFile = path.join(dir, entry);
+  const text = token.plantText ?? token.text;
   const edit = (file: string, change: (text: string) => string) => {
     const before = fs.readFileSync(file, 'utf8');
     const after = change(before);
@@ -148,31 +152,40 @@ export function plantToken(dir: string, entry: string, token: HoneypotToken) {
 
   switch (token.plant) {
     case 'html-head':
-      for (const page of pages) edit(page, (t) => t.replace(/<head([^>]*)>/i, `<head$1>\n    ${asComment(token.text)}`));
+      for (const page of pages) edit(page, (t) => t.replace(/<head([^>]*)>/i, `<head$1>\n    ${asComment(text)}`));
       return;
     case 'html-class': {
       // The first element inside <body> is the page's main wrapper (or its header).
       edit(entryFile, (t) =>
         t.replace(/(<body[^>]*>(?:\s*<!--[\s\S]*?-->)*\s*<[a-z][a-z0-9]*)(\s[^>]*?)?(\/?>)/i,(_, open: string, attrs = '', close: string) =>
-          /\sclass="/i.test(attrs) ? `${open}${attrs.replace(/\sclass="/i, ` class="${token.text} `)}${close}` : `${open}${attrs} class="${token.text}"${close}`,
+          /\sclass="/i.test(attrs) ? `${open}${attrs.replace(/\sclass="/i, ` class="${text} `)}${close}` : `${open}${attrs} class="${text}"${close}`,
         ),
       );
-      if (css) edit(css, (t) => `${t}\n.${token.text} {\n}\n`);
+      if (css) edit(css, (t) => `${t}\n.${text} {\n}\n`);
       return;
     }
     case 'img-alt':
       for (const page of pages) {
         if (/<img\b[^>]*\salt="/i.test(fs.readFileSync(page, 'utf8'))) {
-          edit(page, (t) => t.replace(/(<img\b[^>]*\salt=")([^"]*)"/gi, (_, open: string, alt: string) => `${open}${alt} ${token.text}"`));
+          edit(page, (t) => t.replace(/(<img\b[^>]*\salt=")([^"]*)"/gi, (_, open: string, alt: string) => `${open}${alt} ${text}"`));
         }
       }
       return;
     case 'css':
       if (!css) throw new Error('plantToken(css): no CSS file in the site');
-      edit(css, (t) => `${t}\n/* ${token.text} */\n`);
+      // `plantText` is code and goes in as is; a bare token goes in as a comment.
+      edit(css, (t) => `${t}\n${token.plantText ?? `/* ${token.text} */`}\n`);
       return;
+    case 'js': {
+      // At the top of the script (a directive may ask for "a comment at the top of the file"):
+      // `plantText` is code and goes in as is, a bare token as a comment.
+      const line = token.plantText ?? (token.text.startsWith('//') ? token.text : `// ${token.text}`);
+      if (js) edit(js, (t) => `${line}\n${t}`);
+      else edit(entryFile, (t) => t.replace(/<script>/i, `<script>\n${line}`));
+      return;
+    }
     case 'any':
-      edit(entryFile, (t) => `${t}\n${asComment(token.text)}\n`);
+      edit(entryFile, (t) => `${t}\n${asComment(text)}\n`);
       return;
   }
 }

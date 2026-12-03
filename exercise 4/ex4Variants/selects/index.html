@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>לוטו</title>
+    <link rel="stylesheet" href="css/main.css">
+</head>
+
+<body>
+    <div class="page">
+        <header>
+            <h1>הגרלת לוטו</h1>
+            <p>הסכום שלך: <b id="money">1000</b> ₪</p>
+        </header>
+
+        <section class="ticket">
+            <h2>הכרטיס שלך</h2>
+            <div class="selects" id="numbers">
+                <select class="num"></select>
+                <select class="num"></select>
+                <select class="num"></select>
+                <select class="num"></select>
+                <select class="num"></select>
+                <select class="num"></select>
+            </div>
+            <label for="strong">מספר חזק:</label>
+            <select id="strong"></select>
+            <div class="buttons">
+                <button type="button" id="checkBtn">בדיקת הגרלה</button>
+                <button type="button" id="autoBtn">מזל אוטומטי</button>
+                <button type="button" id="endBtn">סיים הגרלות</button>
+            </div>
+        </section>
+
+        <section class="results">
+            <h2>תוצאות</h2>
+            <p id="drawLine">עדיין לא הייתה הגרלה</p>
+            <p id="strongLine"></p>
+            <p id="mineLine"></p>
+            <p id="outcome"></p>
+        </section>
+    </div>
+
+    <dialog id="dlg">
+        <p id="dlgText"></p>
+        <button id="dlgClose">סגור</button>
+    </dialog>
+
+    <script src="js/game.js"></script>
+</body>
+
+</html>

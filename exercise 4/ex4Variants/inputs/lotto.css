@@ -1,0 +1,89 @@
+body {
+    margin: 0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    background: #f4f1de;
+}
+
+header {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    padding: 10px 25px;
+    background: #3d405b;
+    color: white;
+}
+
+header h1 {
+    flex: 1;
+}
+
+#money {
+    width: 90px;
+    font-size: 18px;
+}
+
+main {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 25px;
+    padding: 25px;
+}
+
+.ticket,
+.results {
+    background: white;
+    padding: 20px;
+    border-radius: 10px;
+}
+
+.inputs {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+}
+
+input[type="number"] {
+    font-size: 18px;
+    padding: 6px;
+    min-width: 0;
+}
+
+input.bad {
+    border: 2px solid red;
+}
+
+.buttons {
+    display: flex;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.buttons input {
+    padding: 10px;
+}
+
+.results.reveal {
+    animation: pop 0.6s ease-out;
+}
+
+@keyframes pop {
+    from {
+        transform: scale(0.8);
+        opacity: 0.3;
+    }
+
+    to {
+        transform: scale(1);
+        opacity: 1;
+    }
+}
+
+@media (max-width: 750px) {
+    main {
+        grid-template-columns: 1fr;
+    }
+
+    .inputs {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}

@@ -1,0 +1,76 @@
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f0f4f8;
+}
+
+.top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 24px;
+    background: #2d6a4f;
+    color: white;
+}
+
+.game {
+    display: flex;
+    gap: 24px;
+    padding: 24px;
+}
+
+.boards {
+    flex: 2;
+}
+
+.side {
+    flex: 1;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 6px;
+}
+
+.grid.strong {
+    grid-template-columns: repeat(7, 1fr);
+}
+
+.num {
+    padding: 10px;
+    font-size: 16px;
+    border: 1px solid #2d6a4f;
+    background: white;
+    border-radius: 50%;
+}
+
+.num.picked {
+    background: #2d6a4f;
+    color: white;
+}
+
+.num.drawn {
+    box-shadow: 0 0 0 4px #ffd166;
+}
+
+.controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.controls button {
+    padding: 12px;
+    font-size: 16px;
+}
+
+@media (max-width: 600px) {
+    .game {
+        flex-direction: column;
+    }
+
+    .grid {
+        grid-template-columns: repeat(5, 1fr);
+    }
+}

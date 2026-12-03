@@ -121,8 +121,8 @@ test.describe('server', () => {
   test('an exercise without data', async () => {
     const body = (await (await fetch(`${server.url}/api/overview`)).json()) as { exercises: Record<string, any>[] };
     expect(body.exercises.map((e) => e.key)).toEqual(['ex1', 'ex2', 'ex3', 'ex4', 'ex5a', 'ex5b']);
-    const ex4 = body.exercises.find((e) => e.key === 'ex4')!;
-    expect(ex4).toMatchObject({ submitted: 0, graded: 0, review: 0, checked: 0, next: 'fetch', hasGrader: false, hints: [] });
+    const ex5a = body.exercises.find((e) => e.key === 'ex5a')!;
+    expect(ex5a).toMatchObject({ submitted: 0, graded: 0, review: 0, checked: 0, next: 'fetch', hasGrader: false, hints: [] });
   });
 
   test('re-run hints', async () => {
@@ -209,8 +209,11 @@ test.describe('server', () => {
     const cards = page.locator('article.card');
     await expect(cards).toHaveCount(6);
     await expect(cards.nth(0)).toContainText('הוגשו');
-    await expect(cards.nth(3)).toContainText('אין עדיין נתונים');
-    await expect(cards.nth(3)).toContainText('אין בודק אוטומטי');
+    // ex5a: in the schedule, no data and no grader yet (ex4 has one).
+    const ex5a = page.locator('article.card[data-ex="ex5a"]');
+    await expect(ex5a).toContainText('אין עדיין נתונים');
+    await expect(ex5a).toContainText('אין בודק אוטומטי');
+    await expect(page.locator('article.card[data-ex="ex4"]')).not.toContainText('אין בודק אוטומטי');
     await expect(cards.nth(0).getByRole('link', { name: 'בדיקה ידנית' })).toHaveAttribute('href', '#/ex/ex1/grades');
     expect(errors).toEqual([]);
   });
@@ -221,7 +224,7 @@ test.describe('server', () => {
     await page.goto(`${server.url}/`);
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     const nav = page.getByRole('navigation');
-    await expect(nav.getByRole('link')).toHaveText(['סמסטר', 'קבוצות', 'הגדרות']);
+    await expect(nav.getByRole('link')).toHaveText(['סמסטר', 'לוח זמנים', 'קבוצות', 'הגדרות']);
     await expect(nav.getByRole('link', { name: 'סמסטר' })).toHaveAttribute('aria-current', 'page');
     await nav.getByRole('link', { name: 'הגדרות' }).click();
     await expect(page).toHaveURL(/#\/settings$/);
@@ -287,8 +290,8 @@ test.describe('overview next step', () => {
   });
 
   test('none: submissions for an exercise without a grader', async () => {
-    put('submissions/ex4/.groups.json', { cgroup05: record('cgroup05') });
-    expect(await overviewOf('ex4')).toMatchObject({ submitted: 1, hasGrader: false, next: 'none' });
+    put('submissions/ex5a/.groups.json', { cgroup05: record('cgroup05') });
+    expect(await overviewOf('ex5a')).toMatchObject({ submitted: 1, hasGrader: false, next: 'none' });
   });
 
   test('a damaged results.json breaks only its own card', async () => {

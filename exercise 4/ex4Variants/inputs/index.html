@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>לוטו - תרגיל 4</title>
+    <link rel="stylesheet" href="lotto.css">
+</head>
+
+<body>
+    <header>
+        <h1>לוטו</h1>
+        <label for="money">כסף בקופה:</label>
+        <input type="text" id="money" value="1000" readonly>
+    </header>
+
+    <main>
+        <form id="ticket" class="ticket" onsubmit="return false;">
+            <h2>הקלד 6 מספרים (1-37)</h2>
+            <div class="inputs">
+                <input type="number" class="num" min="1" max="37" onkeyup="checkInput(this)" onchange="checkInput(this)">
+                <input type="number" class="num" min="1" max="37" onkeyup="checkInput(this)" onchange="checkInput(this)">
+                <input type="number" class="num" min="1" max="37" onkeyup="checkInput(this)" onchange="checkInput(this)">
+                <input type="number" class="num" min="1" max="37" onkeyup="checkInput(this)" onchange="checkInput(this)">
+                <input type="number" class="num" min="1" max="37" onkeyup="checkInput(this)" onchange="checkInput(this)">
+                <input type="number" class="num" min="1" max="37" onkeyup="checkInput(this)" onchange="checkInput(this)">
+            </div>
+            <h2>מספר חזק (1-7)</h2>
+            <input type="number" id="strong" min="1" max="7" onkeyup="checkInput(this)" onchange="checkInput(this)">
+            <div class="buttons">
+                <input type="button" value="בדיקת הגרלה" onclick="checkTicket()">
+                <input type="button" value="מזל אוטומטי" onclick="autoFill()">
+                <input type="button" value="סיים הגרלות" onclick="endGame('המשחק הסתיים')">
+            </div>
+        </form>
+
+        <section id="results" class="results">
+            <h2>תוצאות</h2>
+            <div id="numbersOut"></div>
+            <p id="outcome"></p>
+        </section>
+    </main>
+
+    <script src="lotto.js"></script>
+</body>
+
+</html>

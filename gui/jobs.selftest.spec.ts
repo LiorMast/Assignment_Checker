@@ -108,7 +108,7 @@ test.describe('job command lines', () => {
       return 'no error';
     };
     expect(status(() => jobArgs('format' as never, 'ex1', {}))).toBe(400);
-    expect(status(() => jobArgs('grade', 'ex4', {}))).toBe(400); // no grader yet
+    expect(status(() => jobArgs('grade', 'ex5a', {}))).toBe(400); // no grader yet
     expect(status(() => jobArgs('grade', 'ex1', { group: 'x;rm' }))).toBe(400);
     expect(status(() => jobArgs('grade', 'ex1', { group: 'cgroup12 --x' }))).toBe(400);
     expect(status(() => jobArgs('grade', 'ex1', { workers: 99 }))).toBe(400);
@@ -258,8 +258,8 @@ test.describe('steps tab', () => {
       const gradeCard = page.locator('[data-step=grade]');
       for (const label of ['רק קבוצה', 'רק סטודנט', 'בלי בדיקה מקוונת', 'מספר תהליכים']) await expect(gradeCard.getByLabel(label)).toBeVisible();
       await expect(page.locator('[data-step=calibrate]')).toHaveCount(0);
-      // ex4 has no grader: only the fetch step.
-      await page.goto(`${server.url}/#/ex/ex4/steps`);
+      // ex5a has no grader: only the fetch step.
+      await page.goto(`${server.url}/#/ex/ex5a/steps`);
       await expect(page.locator('[data-step]')).toHaveCount(1);
 
       await page.goto(`${server.url}/#/ex/ex1/steps`);

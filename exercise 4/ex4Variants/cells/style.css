@@ -1,0 +1,97 @@
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: Tahoma, Arial, sans-serif;
+    background: #fdf6e3;
+    color: #333;
+}
+
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 30px;
+    background: #6a4c93;
+    color: white;
+}
+
+.wallet {
+    font-size: 20px;
+}
+
+.layout {
+    display: flex;
+    gap: 20px;
+    padding: 20px;
+}
+
+.card {
+    flex: 1;
+    background: white;
+    padding: 15px;
+    border-radius: 10px;
+}
+
+.board {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: 6px;
+}
+
+.board.strong {
+    grid-template-columns: repeat(7, 1fr);
+}
+
+.cell {
+    padding: 10px 0;
+    text-align: center;
+    border: 1px solid #6a4c93;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.cell.selected {
+    background: #6a4c93;
+    color: white;
+}
+
+.board.locked .cell {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+.actions button {
+    flex: 1;
+    padding: 10px;
+}
+
+.msg {
+    color: #c0392b;
+}
+
+.result {
+    font-weight: bold;
+}
+
+@media (max-width: 700px) {
+    .layout {
+        flex-direction: column;
+    }
+
+    .board {
+        grid-template-columns: repeat(6, 1fr);
+    }
+
+    .actions {
+        flex-direction: column;
+    }
+}

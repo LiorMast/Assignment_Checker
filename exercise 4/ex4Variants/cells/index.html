@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>משחק לוטו</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <header class="header">
+        <h1>משחק לוטו</h1>
+        <div class="wallet">הכסף שלך: <span id="money"></span> ₪</div>
+    </header>
+
+    <main class="layout">
+        <section class="card">
+            <h2>בחר 6 מספרים</h2>
+            <div id="board" class="board"></div>
+            <h2>בחר מספר חזק</h2>
+            <div id="strongBoard" class="board strong"></div>
+            <div class="actions">
+                <button id="check">בדיקת הגרלה</button>
+                <button id="lucky">מזל אוטומטי</button>
+                <button id="finish">סיים הגרלות</button>
+            </div>
+            <p id="msg" class="msg"></p>
+        </section>
+
+        <section class="card">
+            <h2>תוצאות ההגרלה</h2>
+            <p>מספרים שהוגרלו: <span id="drawn"></span></p>
+            <p>מספר חזק שהוגרל: <span id="drawnStrong"></span></p>
+            <p>המספרים שלך: <span id="mine"></span></p>
+            <p>המספר החזק שלך: <span id="myStrong"></span></p>
+            <p id="result" class="result"></p>
+        </section>
+    </main>
+
+    <script src="script.js"></script>
+</body>
+
+</html>

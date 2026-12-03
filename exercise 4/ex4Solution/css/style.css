@@ -1,0 +1,308 @@
+/* Lotto game – home exercise 4 */
+
+/* Colors and sizes used in the whole page */
+:root {
+    --main: #1d3557;
+    --accent: #e9c46a;
+    --light: #f1faee;
+    --win: #2a9d8f;
+    --lose: #e76f51;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    background-color: var(--light);
+    color: var(--main);
+}
+
+/* Header: title and money side by side */
+.top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 16px 32px;
+    background-color: var(--main);
+    color: white;
+}
+
+.top h1 {
+    margin: 0;
+}
+
+.wallet {
+    font-size: 1.4rem;
+    margin: 0;
+}
+
+#money {
+    color: var(--accent);
+    font-weight: bold;
+}
+
+/* Desktop: the ticket and the results side by side */
+.game {
+    display: flex;
+    gap: 24px;
+    padding: 24px 32px;
+    align-items: flex-start;
+}
+
+.ticket {
+    flex: 3;
+}
+
+.side {
+    flex: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.panel {
+    background-color: white;
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+.panel h2 {
+    margin-top: 0;
+    font-size: 1.2rem;
+}
+
+/* The numbers board: a grid of balls */
+.numbers {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: 8px;
+}
+
+.strong-numbers {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 8px;
+}
+
+/* A ball: the checkbox is hidden and the label shows the number */
+.ball {
+    position: relative;
+    cursor: pointer;
+}
+
+.ball input {
+    position: absolute;
+    opacity: 0;
+}
+
+.ball span {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 44px;
+    border-radius: 50%;
+    border: 2px solid var(--main);
+    font-weight: bold;
+    transition: background-color 0.2s;
+}
+
+.ball:hover span {
+    background-color: var(--light);
+}
+
+.ball input:checked + span {
+    background-color: var(--main);
+    color: white;
+}
+
+.strong-ball input:checked + span {
+    background-color: var(--lose);
+    border-color: var(--lose);
+}
+
+.ball input:focus-visible + span {
+    outline: 3px solid var(--accent);
+}
+
+.ticket.closed .ball {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Buttons */
+.buttons {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.buttons button {
+    flex: 1;
+    padding: 12px;
+    font-size: 1rem;
+    border: none;
+    border-radius: 8px;
+    background-color: var(--accent);
+    color: var(--main);
+    cursor: pointer;
+}
+
+.buttons .main-button {
+    background-color: var(--main);
+    color: white;
+}
+
+.buttons button:hover {
+    filter: brightness(1.1);
+}
+
+.buttons button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.message {
+    min-height: 1.5em;
+    font-weight: bold;
+    color: var(--lose);
+}
+
+/* Results */
+.result-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.result-title {
+    min-width: 150px;
+}
+
+.result-balls {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.result-ball {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background-color: var(--light);
+    border: 2px solid var(--main);
+}
+
+.result-ball.drawn {
+    background-color: var(--accent);
+}
+
+.result-ball.hit {
+    background-color: var(--win);
+    color: white;
+}
+
+.outcome {
+    font-size: 1.2rem;
+    font-weight: bold;
+}
+
+/* Win and lose animations */
+.results.win {
+    animation: glow 1s ease-in-out 3;
+}
+
+.results.lose {
+    animation: shake 0.5s ease-in-out;
+}
+
+.results.win .outcome {
+    color: var(--win);
+}
+
+.results.lose .outcome {
+    color: var(--lose);
+}
+
+@keyframes glow {
+    0%,
+    100% {
+        box-shadow: 0 0 4px var(--win);
+    }
+    50% {
+        box-shadow: 0 0 24px var(--win);
+    }
+}
+
+@keyframes shake {
+    0%,
+    100% {
+        transform: translateX(0);
+    }
+    25% {
+        transform: translateX(-8px);
+    }
+    75% {
+        transform: translateX(8px);
+    }
+}
+
+.prizes ul {
+    margin: 0;
+    padding-inline-start: 20px;
+    line-height: 1.8;
+}
+
+.bottom {
+    text-align: center;
+    padding: 12px;
+    background-color: var(--main);
+    color: white;
+}
+
+/* Tablet and smartphone: one column, the results under the ticket */
+@media (max-width: 900px) {
+    .game {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 16px;
+    }
+
+    .numbers {
+        grid-template-columns: repeat(7, 1fr);
+    }
+}
+
+/* Smartphone: smaller balls and buttons one under the other */
+@media (max-width: 480px) {
+    .top {
+        padding: 12px 16px;
+    }
+
+    .numbers {
+        grid-template-columns: repeat(6, 1fr);
+        gap: 6px;
+    }
+
+    .ball span {
+        height: 38px;
+    }
+
+    .buttons {
+        flex-direction: column;
+    }
+
+    .result-title {
+        min-width: 100%;
+    }
+}

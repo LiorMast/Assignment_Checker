@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>הגרלת לוטו</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="js/lotto.js" defer></script>
+</head>
+<body>
+    <!-- Page header: the game's name and the player's money -->
+    <header class="top">
+        <h1>הגרלת לוטו</h1>
+        <p class="wallet">הסכום שבידך: <span id="money">1000</span> ₪</p>
+    </header>
+
+    <main class="game">
+        <!-- The lotto ticket -->
+        <form id="ticket" class="ticket">
+            <section class="panel">
+                <h2>בחרו 6 מספרים (1-37)</h2>
+                <div class="numbers">
+                    <label class="ball"><input type="checkbox" name="number" value="1"><span>1</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="2"><span>2</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="3"><span>3</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="4"><span>4</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="5"><span>5</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="6"><span>6</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="7"><span>7</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="8"><span>8</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="9"><span>9</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="10"><span>10</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="11"><span>11</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="12"><span>12</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="13"><span>13</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="14"><span>14</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="15"><span>15</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="16"><span>16</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="17"><span>17</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="18"><span>18</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="19"><span>19</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="20"><span>20</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="21"><span>21</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="22"><span>22</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="23"><span>23</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="24"><span>24</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="25"><span>25</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="26"><span>26</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="27"><span>27</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="28"><span>28</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="29"><span>29</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="30"><span>30</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="31"><span>31</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="32"><span>32</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="33"><span>33</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="34"><span>34</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="35"><span>35</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="36"><span>36</span></label>
+                    <label class="ball"><input type="checkbox" name="number" value="37"><span>37</span></label>
+                </div>
+            </section>
+
+            <section class="panel">
+                <h2>מספר חזק (1-7)</h2>
+                <div class="strong-numbers">
+                    <label class="ball strong-ball"><input type="radio" name="strong" value="1"><span>1</span></label>
+                    <label class="ball strong-ball"><input type="radio" name="strong" value="2"><span>2</span></label>
+                    <label class="ball strong-ball"><input type="radio" name="strong" value="3"><span>3</span></label>
+                    <label class="ball strong-ball"><input type="radio" name="strong" value="4"><span>4</span></label>
+                    <label class="ball strong-ball"><input type="radio" name="strong" value="5"><span>5</span></label>
+                    <label class="ball strong-ball"><input type="radio" name="strong" value="6"><span>6</span></label>
+                    <label class="ball strong-ball"><input type="radio" name="strong" value="7"><span>7</span></label>
+                </div>
+            </section>
+
+            <div class="buttons">
+                <button type="button" id="checkButton" class="main-button">בדיקת הגרלה</button>
+                <button type="button" id="autoButton">מזל אוטומטי</button>
+                <button type="button" id="endButton">סיים הגרלות</button>
+            </div>
+            <p id="message" class="message"></p>
+        </form>
+
+        <!-- Results of the last draw and the prizes -->
+        <aside class="side">
+            <section id="results" class="panel results">
+                <h2>תוצאות ההגרלה</h2>
+                <div class="result-row">
+                    <span class="result-title">המספרים שהוגרלו:</span>
+                    <div id="drawnBalls" class="result-balls"></div>
+                </div>
+                <div class="result-row">
+                    <span class="result-title">המספר החזק שהוגרל:</span>
+                    <div id="drawnStrong" class="result-balls"></div>
+                </div>
+                <div class="result-row">
+                    <span class="result-title">המספרים שבחרת:</span>
+                    <div id="pickedBalls" class="result-balls"></div>
+                </div>
+                <div class="result-row">
+                    <span class="result-title">המספר החזק שבחרת:</span>
+                    <div id="pickedStrong" class="result-balls"></div>
+                </div>
+                <p id="outcome" class="outcome"></p>
+            </section>
+
+            <section class="panel prizes">
+                <h2>טבלת פרסים</h2>
+                <ul>
+                    <li>6 מספרים + מספר חזק: 1000 ₪</li>
+                    <li>6 מספרים: 600 ₪</li>
+                    <li>4 מספרים + מספר חזק: 400 ₪</li>
+                    <li>מחיר כל הגרלה: 300 ₪</li>
+                </ul>
+            </section>
+        </aside>
+    </main>
+
+    <footer class="bottom">
+        <p>תרגיל בית 4 – Grid, Flex, Media Query ו-JavaScript</p>
+    </footer>
+</body>
+</html>
