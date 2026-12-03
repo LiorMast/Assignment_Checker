@@ -3,6 +3,7 @@ import type { ServerResponse } from 'node:http';
 import path from 'node:path';
 import { groupMembersFile, ROSTER_JSON } from '../grader/roster';
 import { editsFile, groupsFile, manualDir, resultsDir } from '../grader/paths';
+import { SCHEDULE_FILE } from '../grader/schedule';
 import { exerciseKeys } from './status';
 
 export type JobKind = 'fetch' | 'grade' | 'report' | 'calibrate' | 'selftest';
@@ -21,7 +22,7 @@ export interface JobSummary {
 
 /** What the server pushes to open pages over /api/events. */
 export type GuiEvent =
-  | { type: 'changed'; what: 'results' | 'edits' | 'roster' | 'submissions' | 'fixes' | 'excel'; exercise?: string }
+  | { type: 'changed'; what: 'results' | 'edits' | 'roster' | 'schedule' | 'submissions' | 'fixes' | 'excel'; exercise?: string }
   | { type: 'job'; job: JobSummary }
   | { type: 'job-line'; id: string; line: string }
   | { type: 'rebuild'; exercise: string; state: 'pending' | 'done' | 'blocked' | 'failed'; message?: string };
@@ -81,7 +82,11 @@ const mtime = (file: string): number => {
 type Watched = { file: string; what: Extract<GuiEvent, { type: 'changed' }>['what']; exercise?: string };
 
 function watchedFiles(): Watched[] {
-  const list: Watched[] = [{ file: ROSTER_JSON, what: 'roster' }];
+  const list: Watched[] = [
+    { file: ROSTER_JSON, what: 'roster' },
+    // Saved by the schedule page, or edited by hand (a git pull).
+    { file: SCHEDULE_FILE, what: 'schedule' },
+  ];
   for (const exercise of exerciseKeys()) {
     list.push(
       { file: path.join(resultsDir(exercise), 'results.json'), what: 'results', exercise },

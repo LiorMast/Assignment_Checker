@@ -7,16 +7,18 @@ import { startJobIndicator } from './job-indicator';
 import { exercisePage as renderExercise } from './pages/exercise';
 import { groupPage } from './pages/group';
 import { groupsPage } from './pages/groups';
+import { schedulePage } from './pages/schedule';
 import { semesterPage } from './pages/semester';
 import { settingsPage } from './pages/settings';
 
 /** Renders a page into its own `main` element; may return a cleanup that runs when the route changes. */
 export type Page = (main: HTMLElement, params: Record<string, string>) => void | (() => void) | Promise<void | (() => void)>;
 
-type Section = 'semester' | 'groups' | 'settings';
+type Section = 'semester' | 'schedule' | 'groups' | 'settings';
 
 const NAV: { section: Section; label: string; href: string }[] = [
   { section: 'semester', label: 'סמסטר', href: '#/' },
+  { section: 'schedule', label: 'לוח זמנים', href: '#/schedule' },
   { section: 'groups', label: 'קבוצות', href: '#/groups' },
   { section: 'settings', label: 'הגדרות', href: '#/settings' },
 ];
@@ -55,6 +57,7 @@ const ROUTES: Route[] = [
   { pattern: '/ex/:ex', section: 'semester', page: (_main, { ex }) => location.replace(`#/ex/${encodeURIComponent(ex)}/steps`) },
   { pattern: '/ex/:ex/:tab', section: 'semester', page: exercisePage },
   { pattern: '/ex/:ex/:tab/:group', section: 'semester', page: exercisePage },
+  { pattern: '/schedule', section: 'schedule', page: schedulePage },
   { pattern: '/groups', section: 'groups', page: groupsPage },
   { pattern: '/groups/:group', section: 'groups', page: groupPage },
   { pattern: '/settings', section: 'settings', page: settingsPage },

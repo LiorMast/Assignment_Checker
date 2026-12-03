@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseDeadline, parseIsraelTime } from './mail-parse';
 import { ROOT } from './paths';
+import { scheduleRows } from './schedule-text';
 
 /** One row of exercises/schedule.md. */
 export interface ScheduleEntry {
@@ -16,27 +17,21 @@ export interface ScheduleEntry {
   due: Date;
 }
 
-export const SCHEDULE_FILE = path.join(ROOT, 'exercises', 'schedule.md');
+/** exercises/schedule.md; GRADER_SCHEDULE_FILE (tests only) points at a copy the control panel's tests may change. */
+export const SCHEDULE_FILE = process.env.GRADER_SCHEDULE_FILE ? path.resolve(process.env.GRADER_SCHEDULE_FILE) : path.join(ROOT, 'exercises', 'schedule.md');
 
 export const exerciseNumber = (key: string) => Number.parseInt(key.replace(/^ex/i, ''), 10);
 
 /** Rows of the Markdown table whose second column is an exercise key. */
 export function loadSchedule(file = SCHEDULE_FILE): ScheduleEntry[] {
   if (!fs.existsSync(file)) return [];
-  const entries: ScheduleEntry[] = [];
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
-    if (cells.length < 4 || !/^ex\d+[a-z]?$/i.test(cells[1])) continue;
-    const [title, key, publish, due] = cells;
-    entries.push({
-      key: key.toLowerCase(),
-      number: exerciseNumber(key),
-      title,
-      publish: parseIsraelTime(`${publish} 00:00`),
-      due: parseDeadline(due),
-    });
-  }
-  return entries;
+  return scheduleRows(fs.readFileSync(file, 'utf8')).map((r) => ({
+    key: r.key,
+    number: exerciseNumber(r.key),
+    title: r.title,
+    publish: parseIsraelTime(`${r.publish} 00:00`),
+    due: parseDeadline(r.due),
+  }));
 }
 
 /**

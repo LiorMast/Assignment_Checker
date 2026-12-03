@@ -10,6 +10,7 @@ import { registerGroupsApi } from './api/groups';
 import { registerJobsApi } from './api/jobs';
 import { registerOverviewApi } from './api/overview';
 import { registerRosterApi } from './api/roster';
+import { registerScheduleApi } from './api/schedule';
 import { EventHub, watchFiles } from './events';
 import { registerFileRoutes, serveFile } from './files';
 import { checkRequest, HttpError, Router, sendJson } from './http';
@@ -104,6 +105,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
   registerRosterApi(router, hub);
+  registerScheduleApi(router, hub);
   registerGroupsApi(router, hub);
   registerFileRoutes(router);
   const stopWatching = watchFiles(hub);

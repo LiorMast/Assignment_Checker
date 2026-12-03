@@ -12,12 +12,13 @@ const READY = /GUI listening on (http:\/\/127\.0\.0\.1:\d+)/;
 /**
  * Starts `gui/server.ts --port 0 --local` in a child process whose data folders are `dataRoot`
  * (GRADER_DATA_ROOT), so a test never reads or writes the real data. Resolves with its URL once it
- * prints the "GUI listening on" line. The child's stderr goes to the test's stderr.
+ * prints the "GUI listening on" line. The child's stderr goes to the test's stderr. `env` adds
+ * variables (GRADER_SCHEDULE_FILE: a copy of the schedule a test may change).
  */
-export function startTestServer(dataRoot: string): Promise<TestServer> {
+export function startTestServer(dataRoot: string, env: Record<string, string> = {}): Promise<TestServer> {
   const child = spawn(process.execPath, [require.resolve('tsx/cli'), 'gui/server.ts', '--port', '0', '--local'], {
     cwd: ROOT,
-    env: { ...process.env, GRADER_DATA_ROOT: dataRoot, GUI_REBUILD_DELAY_MS: '300' },
+    env: { ...process.env, GRADER_DATA_ROOT: dataRoot, GUI_REBUILD_DELAY_MS: '300', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
