@@ -1,7 +1,7 @@
 // The exercise's grades tab (ported from the standalone grades viewer): every group with its comments, hand edits, the
 // comments table, undo/redo, check-and-next and copying the feedback. The data comes from the server; each
 // change is saved by GradesSync about 800 ms later and the server rebuilds the reports.
-import type { ExcelCommentChange, ExcelGroupChange } from '../../../grader/excel-import';
+import type { SheetChanges, SheetCommentChange, SheetGroupChange } from '../../../grader/sheet-changes';
 import { feedbackText } from '../../../grader/grade';
 import type { GuiEvent } from '../../events';
 import { api, ApiError } from '../api';
@@ -118,6 +118,8 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   );
   gradesLink.addEventListener('click', (e) => void download(e, gradesLink, true));
   publishLink.addEventListener('click', (e) => void download(e, publishLink, false));
+  const publishOnline = el('button', { class: 'btn', type: 'button', id: 'publish-online', disabled: true, onclick: () => void publishToSheet() }, icon('upload'), 'פרסום מקוון');
+  const syncOnline = el('button', { class: 'btn', type: 'button', id: 'sync-online', disabled: true, onclick: () => void previewSheet() }, icon('reset'), 'סנכרון מהגיליון');
   const status = el('p', { class: 'status', id: 'status', 'aria-live': 'polite', hidden: true });
   const resultsBanner = el(
     'div',
@@ -126,6 +128,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     el('button', { class: 'btn small', type: 'button', onclick: () => sync.refreshResults() }, 'רענון'),
   );
   const excelBox = el('section', { class: 'warning excel', id: 'excel', 'aria-label': 'שינויים ב-Excel', hidden: true });
+  const onlineBox = el('section', { class: 'warning excel', id: 'online', 'aria-label': 'הגיליון המקוון', hidden: true });
   const stats = el('section', { class: 'stats', id: 'stats', 'aria-label': 'סיכום' });
   const search = el('input', { type: 'search', id: 'search', placeholder: 'חיפוש: קבוצה, ת״ז, טקסט, או #43 למספר הערה', 'aria-label': 'חיפוש' });
   const sortSelect = el('select', { id: 'sort', 'aria-label': 'מיון' }, SORTS.map((s) => el('option', { value: s.key }, s.label)));
@@ -166,11 +169,14 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
         el('button', { class: 'btn', type: 'button', id: 'open-pool', onclick: () => pool.open() }, 'טבלת הערות'),
         gradesLink,
         publishLink,
+        syncOnline,
+        publishOnline,
       ),
     ),
     status,
     resultsBanner,
     excelBox,
+    onlineBox,
     stats,
     el('div', { class: 'tools' }, search, sortSelect, chips),
     el('div', { class: 'meta' }, count),
@@ -777,16 +783,32 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
 
   // ---------- grades.xlsx changed in Excel
 
-  const groupChange = (c: ExcelGroupChange) =>
+  const groupChange = (c: SheetGroupChange) =>
     [
       c.removed.length ? `${c.removed.length === 1 ? 'הוסרה הערה' : 'הוסרו הערות'} ${c.removed.join(', ')}` : '',
       c.added.length ? `${c.added.length === 1 ? 'נוספה הערה' : 'נוספו הערות'} ${c.added.join(', ')}` : '',
       c.grade !== undefined ? `ציון ${fmt(c.grade)}` : '',
+      c.clearGrade ? 'הציון לפי ההורדות' : '',
     ]
       .filter(Boolean)
       .join(' · ');
-  const commentChange = (c: ExcelCommentChange) =>
-    [c.text !== undefined ? `נוסח חדש: "${c.text}"` : '', c.points !== undefined ? `הורדה ${fmt(c.points)}` : ''].filter(Boolean).join(' · ');
+  const commentChange = (c: SheetCommentChange) =>
+    [c.added ? 'הערה חדשה' : '', c.text !== undefined ? `${c.added ? '' : 'נוסח חדש: '}"${c.text}"` : '', c.points !== undefined ? `הורדה ${fmt(c.points)}` : '']
+      .filter(Boolean)
+      .join(' · ');
+
+  /** A sheet's changes (grades.xlsx in Excel, or the online sheet) as a title, a list and the buttons. */
+  const changesParts = (title: string, c: SheetChanges, buttons: HTMLElement[]): HTMLElement[] => [
+    el('strong', {}, title),
+    el(
+      'ul',
+      { class: 'excel-list' },
+      c.groups.map((g) => el('li', { 'data-group': g.name }, el('b', { dir: 'auto' }, g.name), `: ${groupChange(g)}`)),
+      c.comments.map((cm) => el('li', {}, `הערה ${cm.no}: ${commentChange(cm)}`)),
+      c.warnings.map((w) => el('li', { class: 'excel-warning' }, w)),
+    ),
+    el('div', { class: 'actions' }, buttons),
+  ];
 
   function renderExcel(state: ExcelState): void {
     const parts: HTMLElement[] = [];
@@ -799,7 +821,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
       const importChanges = async () => {
         busy(true);
         try {
-          const applied = await sync.fromExcel(() => api('POST', `${apiBase}/excel-import`));
+          const applied = await sync.fromServer(() => api('POST', `${apiBase}/excel-import`), 'השינויים מ-Excel יובאו');
           if (!applied) toast('השינויים מ-Excel יובאו');
         } catch (error) {
           toast(messageOf(error, 'הייבוא נכשל'));
@@ -811,7 +833,7 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
         if (!confirm('לכתוב את grades.xlsx מחדש מהציונים שכאן? השינויים שנעשו בו ב-Excel יימחקו.')) return;
         busy(true);
         try {
-          await sync.fromExcel(() => api('POST', `${apiBase}/rebuild`, { overwriteExcel: true }));
+          await sync.fromServer(() => api('POST', `${apiBase}/rebuild`, { overwriteExcel: true }), 'השינויים מ-Excel יובאו');
           toast('grades.xlsx נכתב מחדש');
         } catch (error) {
           toast(messageOf(error, 'הכתיבה נכשלה'));
@@ -824,21 +846,107 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
       }
       buttons.push(el('button', { class: 'btn small danger', type: 'button', 'data-k': 'excel-discard', onclick: () => void discard() }, 'ביטול השינויים ב-Excel'));
       busy(false);
-      parts.push(
-        el('strong', {}, 'בקובץ grades.xlsx יש שינויים שנעשו ב-Excel'),
-        el(
-          'ul',
-          { class: 'excel-list' },
-          c.groups.map((g) => el('li', { 'data-group': g.name }, el('b', { dir: 'auto' }, g.name), `: ${groupChange(g)}`)),
-          c.comments.map((cm) => el('li', {}, `הערה ${cm.no}: ${commentChange(cm)}`)),
-          c.warnings.map((w) => el('li', { class: 'excel-warning' }, w)),
-        ),
-        el('div', { class: 'actions' }, buttons),
-      );
+      parts.push(...changesParts('בקובץ grades.xlsx יש שינויים שנעשו ב-Excel', c, buttons));
     }
     excelBox.replaceChildren(...parts);
     excelBox.hidden = !parts.length;
   }
+
+  // ---------- the course's online grades sheet (the source of truth)
+
+  interface OnlineState {
+    configured: boolean;
+    url?: string;
+    tabExists?: boolean;
+    changedOnline?: boolean;
+    changes?: SheetChanges | null;
+  }
+  const onlineButtons = [syncOnline, publishOnline];
+  /** A link to the sheet and the service account's key are set (settings page). */
+  let onlineReady = false;
+  const onlineBusy = (on: boolean) => onlineButtons.forEach((b) => (b.disabled = on || !onlineReady));
+  const hideOnline = () => {
+    onlineBox.replaceChildren();
+    onlineBox.hidden = true;
+  };
+  const tabLink = (url: string | undefined) => (url ? el('a', { href: url, target: '_blank', rel: 'noopener' }, 'פתיחת הגיליון') : '');
+
+  /** Shows what the online tab would change here, with a button that applies it. */
+  function showOnlineChanges(title: string, state: OnlineState): void {
+    const c = state.changes!;
+    const apply = el('button', { class: 'btn small primary', type: 'button', 'data-k': 'online-apply', onclick: () => void applySheet() }, 'החלת השינויים מהגיליון');
+    const cancel = el('button', { class: 'btn small', type: 'button', 'data-k': 'online-cancel', onclick: hideOnline }, 'ביטול');
+    const note = c.blocking ? el('p', {}, 'שורות שמסומנות למעלה לא יסונכרנו, והפרסום ייחסם עד שיתוקנו בגיליון.') : '';
+    onlineBox.replaceChildren(...changesParts(title, c, [apply, cancel]), ...(note ? [note] : []), el('p', {}, tabLink(state.url)));
+    onlineBox.hidden = false;
+  }
+
+  async function applySheet(): Promise<void> {
+    onlineBusy(true);
+    onlineBox.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    try {
+      let result: { blocked: boolean } | undefined;
+      await sync.fromServer(async () => {
+        result = await api<{ blocked: boolean }>('POST', `${apiBase}/online/sync`);
+      }, 'הציונים סונכרנו מהגיליון המקוון');
+      hideOnline();
+      toast(result?.blocked ? 'סונכרן חלקית: חלק מהשורות בגיליון לא מתאימות לנתונים כאן, והפרסום ייחסם עד שיתוקנו' : 'הציונים סונכרנו מהגיליון המקוון');
+    } catch (error) {
+      toast(messageOf(error, 'הסנכרון נכשל'));
+      onlineBox.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    } finally {
+      onlineBusy(false);
+    }
+  }
+
+  async function previewSheet(): Promise<void> {
+    onlineBusy(true);
+    try {
+      await sync.flush();
+      const state = await api<OnlineState>('GET', `${apiBase}/online`);
+      if (!state.configured) return toast('לא הוגדר מיקום פרסום מקוון (בדף ההגדרות)');
+      if (!state.tabExists) return toast(`בגיליון אין עדיין לשונית "${meta.sheetName}" – פרסמו אותה קודם`);
+      const c = state.changes!;
+      if (c.groups.length || c.comments.length || c.warnings.length) return showOnlineChanges('שינויים מהגיליון המקוון (מקור האמת) שיחולו כאן', state);
+      // Nothing to change here: the sync only records that the tab was read, so publishing is allowed.
+      if (state.changedOnline) await api('POST', `${apiBase}/online/sync`);
+      hideOnline();
+      toast('הגיליון המקוון והציונים כאן תואמים');
+    } catch (error) {
+      toast(messageOf(error, 'קריאת הגיליון נכשלה'));
+    } finally {
+      onlineBusy(false);
+    }
+  }
+
+  async function publishToSheet(): Promise<void> {
+    if (!confirm(`לפרסם את הציונים ללשונית "${meta.sheetName}" בגיליון הקורס?`)) return;
+    onlineBusy(true);
+    try {
+      await sync.flush();
+      const r = await api<{ url: string; rows: number; kept: number; created: boolean }>('POST', `${apiBase}/online/publish`);
+      hideOnline();
+      toast(`${r.created ? 'נוספה לשונית' : 'הלשונית עודכנה'}: ${r.rows} שורות${r.kept ? ` (${r.kept} שורות שנוספו בגיליון נשמרו)` : ''}`);
+    } catch (error) {
+      const data = error instanceof ApiError ? (error.data as OnlineState | undefined) : undefined;
+      if (data?.changedOnline && data.changes) showOnlineChanges('בגיליון המקוון יש שינויים שלא סונכרנו – סנכרנו לפני פרסום', data);
+      else toast(messageOf(error, 'הפרסום נכשל'));
+    } finally {
+      onlineBusy(false);
+    }
+  }
+
+  void api<{ online: { sheet: string | null; key: { present: boolean } } }>('GET', '/api/settings').then(
+    (s) => {
+      onlineReady = !!s.online.sheet && s.online.key.present;
+      const why = !s.online.sheet ? 'לא הוגדר מיקום פרסום מקוון (בדף ההגדרות)' : 'חסר מפתח חשבון השירות של Google (בדף ההגדרות)';
+      for (const b of onlineButtons) {
+        b.disabled = !onlineReady;
+        b.title = onlineReady ? (b === publishOnline ? 'כתיבת הציונים ללשונית התרגיל בגיליון הקורס' : 'עדכון הציונים כאן לפי גיליון הקורס') : why;
+      }
+    },
+    () => undefined,
+  );
 
   // ---------- events, keys, first render
 

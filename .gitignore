@@ -5,6 +5,8 @@ exercise 3/last_year_grades_ex3.xlsx
 exercise 4/last_year_grades_ex4.xlsx
 groups.xlsx
 roster.json
+settings.json
+exercise */last_year_grades_*.xlsx
 submissions/
 manual-submissions/*
 !manual-submissions/README.md
@@ -13,6 +15,7 @@ unzipped/
 results/
 test-results/
 
-# Gmail credentials for npm run fetch
+# Gmail credentials for npm run fetch, the Google service account's key
 .env
+google-service-account.json
 ~$*

@@ -8,6 +8,7 @@
     "grade": "tsx grader/cli.ts",
     "calibrate": "tsx grader/calibrate.ts",
     "report": "tsx grader/report.ts",
+    "last-year": "tsx grader/last-year.ts",
     "selftest": "playwright test --project=selftest",
     "gui": "tsx gui/server.ts"
   },

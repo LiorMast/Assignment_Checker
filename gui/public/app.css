@@ -432,3 +432,10 @@ main > h1:first-child { margin-bottom: 16px; }
 .grade-cell.warn { background: var(--warn-soft); color: var(--warn); }
 .grade-cell.bad { background: var(--bad-soft); color: var(--bad); }
 .reports { list-style: none; padding: 0; display: grid; gap: 8px; }
+
+/* Settings: a Google Sheets link with save and check */
+.link-setting { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.link-setting h3 { margin: 0; font-size: 15px; }
+.link-setting p { margin: 0; }
+.link-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.link-row input { flex: 1 1 320px; min-width: 0; }

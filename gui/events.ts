@@ -22,7 +22,7 @@ export interface JobSummary {
 
 /** What the server pushes to open pages over /api/events. */
 export type GuiEvent =
-  | { type: 'changed'; what: 'results' | 'edits' | 'roster' | 'schedule' | 'submissions' | 'fixes' | 'excel'; exercise?: string }
+  | { type: 'changed'; what: 'results' | 'edits' | 'roster' | 'schedule' | 'submissions' | 'fixes' | 'excel' | 'settings'; exercise?: string }
   | { type: 'job'; job: JobSummary }
   | { type: 'job-line'; id: string; line: string }
   | { type: 'rebuild'; exercise: string; state: 'pending' | 'done' | 'blocked' | 'failed'; message?: string };

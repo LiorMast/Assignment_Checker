@@ -6,7 +6,8 @@ import { pointsLabel, type Comment } from './comments';
 import { gradeOf, feedbackText } from './grade';
 import { applyEdits, loadEdits, type AppliedEdits, type GradeEdits } from './edits';
 import { writeFileAtomic, sha256 } from './files';
-import { DATA_SHEET, readExcelChanges, isEmptyChanges } from './excel-import';
+import { DATA_SHEET, readExcelChanges } from './excel-import';
+import { isEmptyChanges } from './sheet-changes';
 import { loadExerciseRoster, rosterSource, type Roster } from './roster';
 import type { StudentResult } from './types';
 
@@ -285,13 +286,44 @@ async function writeVisibleSheets(exercise: ExerciseInfo, results: StudentResult
   return (await workbook.xlsx.writeBuffer()) as unknown as Uint8Array;
 }
 
+/** What the publish edition shows: one row per student ID, and the comments some student got (after the hand edits). */
+export interface PublishGrid {
+  title: string;
+  gradeHeader: string;
+  /** [ID, grade (null: not graded; text only in rows kept from the online sheet), comment numbers (one number, "1,2,3", or null)]. */
+  rows: [number | string, number | string | null, number | string | null][];
+  /** [number, text, points label]; numbers are kept, so gaps are expected. */
+  table: [number, string, number | string][];
+}
+
+/** Header texts of the publish edition (row 2), as in the course's workbook. */
+export const PUBLISH_HEADERS = { id: 'זהות', numbers: 'מספרי הערות  (מתוך טבלת הערות בצד שמאל)', pool: 'טבלת הערות', no: 'מספר הערה', text: 'תוכן הערה', points: 'ניקוד להפחתה' };
+
+/** The content of the publish edition (publish.xlsx and the online sheet's tab). Nothing internal goes in it. */
+export function publishGrid(exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits): PublishGrid {
+  const applied = applyEdits(automatic, exercise.comments, edits);
+  const rows = applied.results.flatMap((r) =>
+    gradeRows(r).map((g): PublishGrid['rows'][number] => {
+      const numbers = r.flags.map((f) => f.no).sort((a, b) => a - b);
+      return [idCell(g.id), gradeOf(r) ?? null, numbers.length === 1 ? numbers[0] : numbers.join(',') || null];
+    }),
+  );
+  const used = new Set(applied.results.flatMap((r) => r.flags.map((f) => f.no)));
+  const table = Object.values(applied.comments)
+    .filter((c) => used.has(c.no))
+    .map((c): PublishGrid['table'][number] => [c.no, c.text, pointsLabel(c)]);
+  return { title: exercise.title, gradeHeader: exercise.gradeHeader, rows, table };
+}
+
+/** Colours of the publish edition (ARGB), as in the course's workbook. */
+export const PUBLISH_COLORS = { title: 'FFD9D2E9', poolTitle: 'FFF4CCCC', head: 'FFFFF2CC', poolHead: 'FFFCE5CD' };
+
 /**
  * The publish edition for the students (grades_publish_template.xlsx): only the grades sheet, without the
- * manual-review and group columns, styled like the course workbook. Nothing internal goes in it.
- * Its comments table lists only the comments some student got (after the hand edits).
+ * manual-review and group columns, styled like the course workbook (`publishGrid`).
  */
 export async function publishWorkbook(exercise: ExerciseInfo, automatic: StudentResult[], edits?: GradeEdits): Promise<Buffer> {
-  const applied = applyEdits(automatic, exercise.comments, edits);
+  const grid = publishGrid(exercise, automatic, edits);
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet(exercise.sheetName, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }] });
   sheet.columns = [14, 12, 57.86, 17.14, 17.14, 95, 18].map((width) => ({ width }));
@@ -302,10 +334,10 @@ export async function publishWorkbook(exercise: ExerciseInfo, automatic: Student
   const border: Partial<ExcelJS.Borders> = { left: side, right: side, top: side, bottom: side };
   const centered: Partial<ExcelJS.Alignment> = { horizontal: 'center', vertical: 'middle', wrapText: true };
   const style = {
-    title: { font: font(16, true), fill: solid('FFD9D2E9'), alignment: centered },
-    poolTitle: { font: font(16, true), fill: solid('FFF4CCCC'), alignment: centered },
-    head: { font: font(12, true), fill: solid('FFFFF2CC'), alignment: centered },
-    poolHead: { font: font(11, true), fill: solid('FFFCE5CD'), alignment: centered },
+    title: { font: font(16, true), fill: solid(PUBLISH_COLORS.title), alignment: centered },
+    poolTitle: { font: font(16, true), fill: solid(PUBLISH_COLORS.poolTitle), alignment: centered },
+    head: { font: font(12, true), fill: solid(PUBLISH_COLORS.head), alignment: centered },
+    poolHead: { font: font(11, true), fill: solid(PUBLISH_COLORS.poolHead), alignment: centered },
     center: { font: font(11), alignment: { horizontal: 'center' } as Partial<ExcelJS.Alignment> },
     centerWrap: { font: font(11), alignment: { horizontal: 'center', wrapText: true } as Partial<ExcelJS.Alignment> },
     right: { font: font(11), alignment: { horizontal: 'right' } as Partial<ExcelJS.Alignment> },
@@ -320,33 +352,29 @@ export async function publishWorkbook(exercise: ExerciseInfo, automatic: Student
     cell.border = border;
   };
 
-  set(1, 1, exercise.title, style.title);
+  set(1, 1, grid.title, style.title);
   set(1, 2, null, style.title);
   set(1, 3, null, style.title);
-  set(1, 5, 'טבלת הערות', style.poolTitle);
+  set(1, 5, PUBLISH_HEADERS.pool, style.poolTitle);
   set(1, 6, null, style.poolTitle);
   set(1, 7, null, style.poolTitle);
   sheet.mergeCells('A1:C1');
   sheet.mergeCells('E1:G1');
-  set(2, 1, 'זהות', style.head);
-  set(2, 2, exercise.gradeHeader, style.head);
-  set(2, 3, 'מספרי הערות  (מתוך טבלת הערות בצד שמאל)', style.head);
-  set(2, 5, 'מספר הערה', style.poolHead);
-  set(2, 6, 'תוכן הערה', style.poolHead);
-  set(2, 7, 'ניקוד להפחתה', style.poolHead);
-
-  applied.results.flatMap((r) => gradeRows(r).map((g) => ({ r, g }))).forEach(({ r, g }, i) => {
-    const numbers = r.flags.map((f) => f.no);
-    set(3 + i, 1, idCell(g.id), style.center);
-    set(3 + i, 2, gradeOf(r) ?? null, style.center);
-    set(3 + i, 3, numbers.length === 1 ? numbers[0] : numbers.join(',') || null, style.centerWrap);
+  set(2, 1, PUBLISH_HEADERS.id, style.head);
+  set(2, 2, grid.gradeHeader, style.head);
+  set(2, 3, PUBLISH_HEADERS.numbers, style.head);
+  set(2, 5, PUBLISH_HEADERS.no, style.poolHead);
+  set(2, 6, PUBLISH_HEADERS.text, style.poolHead);
+  set(2, 7, PUBLISH_HEADERS.points, style.poolHead);
+  grid.rows.forEach(([id, grade, numbers], i) => {
+    set(3 + i, 1, id, style.center);
+    set(3 + i, 2, grade, style.center);
+    set(3 + i, 3, numbers, style.centerWrap);
   });
-  // Only the comments some student got; numbers are kept, so gaps are expected.
-  const used = new Set(applied.results.flatMap((r) => r.flags.map((f) => f.no)));
-  Object.values(applied.comments).filter((c) => used.has(c.no)).forEach((c, i) => {
-    set(3 + i, 5, c.no, style.right);
-    set(3 + i, 6, c.text, style.rightWrap);
-    set(3 + i, 7, pointsLabel(c), style.right);
+  grid.table.forEach(([no, text, points], i) => {
+    set(3 + i, 5, no, style.right);
+    set(3 + i, 6, text, style.rightWrap);
+    set(3 + i, 7, points, style.right);
   });
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }

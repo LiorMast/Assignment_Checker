@@ -5,6 +5,7 @@ import { rosterSource } from '../../grader/roster';
 import { EventHub } from '../events';
 import { exerciseParam, sendJson, type Router } from '../http';
 import { isWslNat, lanIPv4 } from '../server';
+import { onlineSettings } from './online';
 import { overview, semesterTable } from '../status';
 
 /** The generated files the reports tab lists, relative to results/<ex>/. */
@@ -50,6 +51,7 @@ export function registerOverviewApi(router: Router, hub: EventHub, server: { por
       urls: server.local ? [] : lanIPv4().map((ip) => `http://${ip}:${port}`),
       wslNat: !server.local && isWslNat(),
       port,
+      online: onlineSettings(),
     });
   });
   router.add('GET', '/api/events', (_req, res) => hub.connect(res));

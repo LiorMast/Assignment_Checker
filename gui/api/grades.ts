@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { exercises } from '../../exercises/registry';
 import { sha256 } from '../../grader/files';
-import { isEmptyChanges, excelChangesToEdits, readExcelChanges, type ExcelChanges } from '../../grader/excel-import';
+import { readExcelChanges } from '../../grader/excel-import';
+import { changesToEdits, isEmptyChanges, type SheetChanges } from '../../grader/sheet-changes';
 import { lockedBy } from '../../grader/lock';
 import { editsProblem, loadEdits, saveEdits, type GradeEdits } from '../../grader/edits';
 import { GRADES_HASH_FILE, publishWorkbook, type OutputReport } from '../../grader/output';
@@ -39,7 +40,7 @@ function currentEdits(key: string): GradeEdits {
 }
 
 /** Excel state of grades.xlsx: open in Excel, and (only when its hash differs from the last one written) what was changed there. */
-async function excelState(key: string, automatic: ReturnType<typeof loadAutomaticResults>, edits: GradeEdits): Promise<{ open: boolean; changes: ExcelChanges | null }> {
+async function excelState(key: string, automatic: ReturnType<typeof loadAutomaticResults>, edits: GradeEdits): Promise<{ open: boolean; changes: SheetChanges | null }> {
   const dir = resultsDir(key);
   const file = path.join(dir, 'grades.xlsx');
   const open = fs.existsSync(path.join(dir, '~$grades.xlsx'));
@@ -101,7 +102,7 @@ export function registerGradesApi(router: Router, hub: EventHub, rebuilder: Rebu
     if (state.changes && (state.changes.groups.length || state.changes.comments.length)) {
       let imported: GradeEdits;
       try {
-        imported = excelChangesToEdits(state.changes, edits, results);
+        imported = changesToEdits(state.changes, edits, results);
       } catch {
         throw new HttpError(400, 'השינויים מאקסל אינם תקינים');
       }

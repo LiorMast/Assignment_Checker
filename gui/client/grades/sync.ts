@@ -1,6 +1,6 @@
 // Saving the grades tab's edits to the server, per group/comment, and taking in changes made elsewhere.
 import type { GradeEdits } from '../../../grader/apply-edits';
-import type { ExcelChanges } from '../../../grader/excel-import';
+import type { SheetChanges } from '../../../grader/sheet-changes';
 import { diffEdits, stableJson, type EditsPatch } from '../../shared/edits-patch';
 import { api, ApiError } from '../api';
 import { toast } from '../dom';
@@ -9,7 +9,7 @@ import { prune, type GradesBase, type GradesModel } from './model';
 /** What grades.xlsx looks like on the server: open in Excel, and what was changed there (null: nothing). */
 export interface ExcelState {
   open: boolean;
-  changes: ExcelChanges | null;
+  changes: SheetChanges | null;
 }
 
 /** GET /api/exercises/:ex/grades */
@@ -65,7 +65,7 @@ export class GradesSync {
   private newBase: GradesBase | undefined;
   private baseJson: string;
   /** Set while an Excel import runs: the edits it brings are announced as Excel's. */
-  private excelImport: { applied: boolean } | undefined;
+  private serverChange: { applied: boolean; message: string } | undefined;
   private disposed = false;
 
   constructor(
@@ -218,17 +218,17 @@ export class GradesSync {
   }
 
   /**
-   * Runs an Excel import (or discard) on the server, then loads what it changed. Returns whether edits
-   * came in, announced as Excel's rather than another device's.
+   * Runs a change of the edits on the server (an Excel import or discard, a sync from the online sheet), then loads
+   * what it changed. Returns whether edits came in, announced with `message` rather than as another device's.
    */
-  async fromExcel(request: () => Promise<unknown>): Promise<boolean> {
-    const run = { applied: false };
-    this.excelImport = run;
+  async fromServer(request: () => Promise<unknown>, message: string): Promise<boolean> {
+    const run = { applied: false, message };
+    this.serverChange = run;
     try {
       await request();
     } finally {
       await this.reload();
-      if (this.excelImport === run) this.excelImport = undefined;
+      if (this.serverChange === run) this.serverChange = undefined;
     }
     return run.applied;
   }
@@ -280,10 +280,10 @@ export class GradesSync {
     // another form only keeps its known base: a patch on it that is refused for that is sent again (saveLoop).
     const changes = diff && this.meaningful(diff.patch, this.lastSaved);
     if (!changes) return;
-    const excel = this.excelImport;
-    if (excel) excel.applied = true;
+    const server = this.serverChange;
+    if (server) server.applied = true;
     const { text, count } = keysText(changes);
-    this.applyServer(changes, excel ? 'השינויים מ-Excel יובאו' : `${text} ${count === 1 ? 'שונתה' : 'שונו'} במכשיר אחר – ${count === 1 ? 'נטענה' : 'נטענו'} מחדש`);
+    this.applyServer(changes, server ? server.message : `${text} ${count === 1 ? 'שונתה' : 'שונו'} במכשיר אחר – ${count === 1 ? 'נטענה' : 'נטענו'} מחדש`);
     // The server's values may not be in the pruned form this page saves: saving brings the file in line.
     if (this.dirty()) this.changed();
   }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ROOT } from '../grader/paths';
 import { buildClient } from './bundle';
 import { registerGradesApi } from './api/grades';
+import { registerOnlineApi } from './api/online';
 import { registerGroupsApi } from './api/groups';
 import { registerJobsApi } from './api/jobs';
 import { registerOverviewApi } from './api/overview';
@@ -104,6 +105,7 @@ export async function startServer(opts: { port: number; host: string; dev?: bool
   registerOverviewApi(router, hub, { port: () => boundPort, local: opts.host === '127.0.0.1' });
   registerJobsApi(router, runner);
   registerGradesApi(router, hub, rebuilder);
+  registerOnlineApi(router, hub, rebuilder);
   registerRosterApi(router, hub);
   registerScheduleApi(router, hub);
   registerGroupsApi(router, hub);

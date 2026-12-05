@@ -4,7 +4,8 @@ import path from 'node:path';
 import { C } from '../exercises/ex1/comments';
 import { exercises } from '../exercises/registry';
 import { applyEdits } from '../grader/apply-edits';
-import { excelChangesToEdits, isEmptyChanges, readExcelChanges, readWorkbookBase } from '../grader/excel-import';
+import { readExcelChanges, readWorkbookBase } from '../grader/excel-import';
+import { changesToEdits, isEmptyChanges } from '../grader/sheet-changes';
 import { gradeOf } from '../grader/grade';
 import fs from 'node:fs';
 import { sha256 } from '../grader/files';
@@ -74,7 +75,7 @@ test.describe('excel import', () => {
   test('the edits reproduce the sheet', async () => {
     const results = ex1Results();
     const changes = await readExcelChanges(await editedFile(), ex, results);
-    const edits = excelChangesToEdits(changes, undefined, results);
+    const edits = changesToEdits(changes, undefined, results);
     const applied = applyEdits(results, ex.comments, edits);
     const numbers = Object.fromEntries(applied.results.map((r) => [r.group ?? r.id, r.flags.map((f) => f.no)]));
     expect(numbers).toEqual({
@@ -104,7 +105,7 @@ test.describe('excel import', () => {
   test('a restored automatic comment removes the earlier null', () => {
     const results = ex1Results();
     const before = { version: 1 as const, groups: { cgroup01: { flags: { [no('BOX_NO_LIST')]: null } } } };
-    const edits = excelChangesToEdits({ groups: [{ name: 'cgroup01', removed: [], added: [no('BOX_NO_LIST')] }], comments: [], warnings: [] }, before, results);
+    const edits = changesToEdits({ groups: [{ name: 'cgroup01', removed: [], added: [no('BOX_NO_LIST')] }], comments: [], warnings: [] }, before, results);
     expect(edits.groups!.cgroup01.flags).toEqual({});
     expect(before.groups.cgroup01.flags[no('BOX_NO_LIST')]).toBeNull();
   });
@@ -150,7 +151,7 @@ test.describe('excel import', () => {
     expect(await writeGradesWorkbook(dir, ex, regraded, undefined, false)).toEqual({ written: false, reason: 'changed' });
     const changes = await readExcelChanges(file, ex, regraded, undefined);
     expect(changes).toEqual({ groups: [{ name: 'cgroup01', removed: [no('BOX_NO_LIST')], added: [] }], comments: [], warnings: [] });
-    const edits = excelChangesToEdits(changes, undefined, regraded);
+    const edits = changesToEdits(changes, undefined, regraded);
     expect(edits).toEqual({ version: 1, groups: { cgroup01: { flags: { [no('BOX_NO_LIST')]: null } } } });
     const applied = applyEdits(regraded, ex.comments, edits).results;
     expect(applied[0].flags.map((f) => f.no)).toEqual([no('NO_HEADER'), no('FEW_BOXES')]);
@@ -171,7 +172,7 @@ test.describe('excel import', () => {
     };
     const changes = await readExcelChanges(file, ex, results, app);
     expect(changes).toEqual({ groups: [{ name: 'cgroup01', removed: [no('BOX_NO_LIST')], added: [] }], comments: [], warnings: [] });
-    const edits = excelChangesToEdits(changes, app, results);
+    const edits = changesToEdits(changes, app, results);
     expect(edits).toEqual({ ...app, groups: { ...app.groups, cgroup01: { flags: { [no('BOX_NO_LIST')]: null } } } });
   });
 
@@ -206,7 +207,7 @@ test.describe('excel import', () => {
     const file = await workbookFile('ungraded.xlsx', (sheet) => setCell(sheet, 'cgroup02', 2, computed));
     const changes = await readExcelChanges(file, ex, results);
     expect(changes.groups).toEqual([{ name: 'cgroup02', removed: [], added: [], grade: computed }]);
-    const applied = applyEdits(results, ex.comments, excelChangesToEdits(changes, undefined, results));
+    const applied = applyEdits(results, ex.comments, changesToEdits(changes, undefined, results));
     expect(gradeOf(applied.results.find((r) => r.group === 'cgroup02')!)).toBe(computed);
   });
 });

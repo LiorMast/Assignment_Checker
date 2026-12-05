@@ -57,6 +57,7 @@ const ICONS = {
   pen: 'M13 3l4 4-9 9H4v-4zM11 5l4 4',
   check: 'M4 10l4 4 8-8',
   download: 'M10 3v10M6 9l4 4 4-4M4 16h12',
+  upload: 'M10 13V3M6 7l4-4 4 4M4 16h12',
 } as const;
 
 export type IconName = keyof typeof ICONS;
