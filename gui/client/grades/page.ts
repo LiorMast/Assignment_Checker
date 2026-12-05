@@ -1,14 +1,16 @@
 // The exercise's grades tab (ported from the standalone grades viewer): every group with its comments, hand edits, the
 // comments table, undo/redo, check-and-next and copying the feedback. The data comes from the server; each
 // change is saved by GradesSync about 800 ms later and the server rebuilds the reports.
+import type { PublishDiff } from '../../../grader/online-sheet';
 import type { SheetChanges, SheetCommentChange, SheetGroupChange } from '../../../grader/sheet-changes';
 import { feedbackText } from '../../../grader/grade';
 import type { GuiEvent } from '../../events';
 import { api, ApiError } from '../api';
-import { el, fmt, icon, num, numberValue, plural, scheduleRender, swap, toast, type Child } from '../dom';
+import { el, fmt, icon, loading as loadingLine, num, numberValue, plural, scheduleRender, setBusy, swap, toast, type Child } from '../dom';
 import { onEvent } from '../events';
 import { GradesModel, type GroupView } from './model';
 import { createPool } from './pool';
+import { openPublishDialog } from './publish-dialog';
 import { GradesSync, type ExcelState, type GradesResponse, type SyncStatus } from './sync';
 
 const REVIEW = 'לבדיקה ידנית';
@@ -51,7 +53,7 @@ export function renderGradesTab(root: HTMLElement, exercise: string, openGroup?:
   let loading = false;
   /** A change event came while loading: the answer may predate it. */
   let missed = false;
-  root.append(el('p', { class: 'placeholder' }, 'טוען ציונים…'));
+  root.append(loadingLine('טוען ציונים…'));
 
   const load = () => {
     loading = true;
@@ -817,34 +819,37 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     if (c) {
       const buttons: HTMLButtonElement[] = [];
       // Both write grades.xlsx: not while Excel has it open (the note above says to close it; closing it reloads this).
-      const busy = (on: boolean) => buttons.forEach((b) => (b.disabled = on || state.open));
-      const importChanges = async () => {
-        busy(true);
+      const busy = (on: boolean, active?: HTMLButtonElement) => {
+        buttons.forEach((b) => (b.disabled = on || state.open));
+        if (active) setBusy(active, on);
+      };
+      const importChanges = async (button: HTMLButtonElement) => {
+        busy(true, button);
         try {
           const applied = await sync.fromServer(() => api('POST', `${apiBase}/excel-import`), 'השינויים מ-Excel יובאו');
           if (!applied) toast('השינויים מ-Excel יובאו');
         } catch (error) {
           toast(messageOf(error, 'הייבוא נכשל'));
         } finally {
-          busy(false);
+          busy(false, button);
         }
       };
-      const discard = async () => {
+      const discard = async (button: HTMLButtonElement) => {
         if (!confirm('לכתוב את grades.xlsx מחדש מהציונים שכאן? השינויים שנעשו בו ב-Excel יימחקו.')) return;
-        busy(true);
+        busy(true, button);
         try {
           await sync.fromServer(() => api('POST', `${apiBase}/rebuild`, { overwriteExcel: true }), 'השינויים מ-Excel יובאו');
           toast('grades.xlsx נכתב מחדש');
         } catch (error) {
           toast(messageOf(error, 'הכתיבה נכשלה'));
         } finally {
-          busy(false);
+          busy(false, button);
         }
       };
       if (c.groups.length || c.comments.length) {
-        buttons.push(el('button', { class: 'btn small primary', type: 'button', 'data-k': 'excel-import', onclick: () => void importChanges() }, 'ייבוא השינויים'));
+        buttons.push(el('button', { class: 'btn small primary', type: 'button', 'data-k': 'excel-import', onclick: (e: MouseEvent) => void importChanges(e.currentTarget as HTMLButtonElement) }, 'ייבוא השינויים'));
       }
-      buttons.push(el('button', { class: 'btn small danger', type: 'button', 'data-k': 'excel-discard', onclick: () => void discard() }, 'ביטול השינויים ב-Excel'));
+      buttons.push(el('button', { class: 'btn small danger', type: 'button', 'data-k': 'excel-discard', onclick: (e: MouseEvent) => void discard(e.currentTarget as HTMLButtonElement) }, 'ביטול השינויים ב-Excel'));
       busy(false);
       parts.push(...changesParts('בקובץ grades.xlsx יש שינויים שנעשו ב-Excel', c, buttons));
     }
@@ -864,26 +869,42 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
   const onlineButtons = [syncOnline, publishOnline];
   /** A link to the sheet and the service account's key are set (settings page). */
   let onlineReady = false;
-  const onlineBusy = (on: boolean) => onlineButtons.forEach((b) => (b.disabled = on || !onlineReady));
+  /** Disables the online buttons while one call runs; `active` (the button clicked) shows the spinner. */
+  const onlineBusy = (on: boolean, active?: HTMLButtonElement) => {
+    onlineButtons.forEach((b) => (b.disabled = on || !onlineReady));
+    if (active) setBusy(active, on);
+  };
   const hideOnline = () => {
     onlineBox.replaceChildren();
     onlineBox.hidden = true;
   };
-  const tabLink = (url: string | undefined) => (url ? el('a', { href: url, target: '_blank', rel: 'noopener' }, 'פתיחת הגיליון') : '');
-
-  /** Shows what the online tab would change here, with a button that applies it. */
-  function showOnlineChanges(title: string, state: OnlineState): void {
-    const c = state.changes!;
-    const apply = el('button', { class: 'btn small primary', type: 'button', 'data-k': 'online-apply', onclick: () => void applySheet() }, 'החלת השינויים מהגיליון');
-    const cancel = el('button', { class: 'btn small', type: 'button', 'data-k': 'online-cancel', onclick: hideOnline }, 'ביטול');
-    const note = c.blocking ? el('p', {}, 'שורות שמסומנות למעלה לא יסונכרנו, והפרסום ייחסם עד שיתוקנו בגיליון.') : '';
-    onlineBox.replaceChildren(...changesParts(title, c, [apply, cancel]), ...(note ? [note] : []), el('p', {}, tabLink(state.url)));
+  /** Fills the box: a warning (changes to apply) or, with `done`, the result of a publish. */
+  const showOnline = (parts: Child[], done = false) => {
+    onlineBox.replaceChildren(...parts.filter((p): p is HTMLElement | string => !!p));
+    onlineBox.classList.toggle('done', done);
     onlineBox.hidden = false;
+  };
+  const tabLink = (url: string | undefined, text = 'פתיחת הגיליון') => (url ? el('a', { href: url, target: '_blank', rel: 'noopener', 'data-k': 'online-link' }, text) : '');
+
+  /**
+   * Shows what the online tab would change here, with a button that applies it; `refused` (a publish was refused
+   * by these changes) adds the button that publishes over them.
+   */
+  function showOnlineChanges(title: string, state: OnlineState, refused = false): void {
+    const c = state.changes!;
+    const apply = el('button', { class: 'btn small primary', type: 'button', 'data-k': 'online-apply', onclick: () => void applySheet(apply) }, 'החלת השינויים מהגיליון');
+    const force = refused
+      ? el('button', { class: 'btn small danger', type: 'button', 'data-k': 'online-force', onclick: () => void publishToSheet(true, force!) }, 'פרסום בכל זאת (דריסת הגיליון)')
+      : null;
+    const cancel = el('button', { class: 'btn small', type: 'button', 'data-k': 'online-cancel', onclick: hideOnline }, 'ביטול');
+    const note = c.blocking ? el('p', {}, 'שורות שמסומנות למעלה לא יסונכרנו, והפרסום ייחסם עד שיתוקנו בגיליון (או עד פרסום שדורס אותן).') : '';
+    showOnline([...changesParts(title, c, force ? [apply, force, cancel] : [apply, cancel]), note, el('p', {}, tabLink(state.url))]);
   }
 
-  async function applySheet(): Promise<void> {
+  async function applySheet(button: HTMLButtonElement): Promise<void> {
     onlineBusy(true);
     onlineBox.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    setBusy(button, true);
     try {
       let result: { blocked: boolean } | undefined;
       await sync.fromServer(async () => {
@@ -895,12 +916,13 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
       toast(messageOf(error, 'הסנכרון נכשל'));
       onlineBox.querySelectorAll('button').forEach((b) => (b.disabled = false));
     } finally {
+      setBusy(button, false);
       onlineBusy(false);
     }
   }
 
   async function previewSheet(): Promise<void> {
-    onlineBusy(true);
+    onlineBusy(true, syncOnline);
     try {
       await sync.flush();
       const state = await api<OnlineState>('GET', `${apiBase}/online`);
@@ -915,24 +937,52 @@ function mountTab(root: HTMLElement, exercise: string, body: GradesResponse, ope
     } catch (error) {
       toast(messageOf(error, 'קריאת הגיליון נכשלה'));
     } finally {
-      onlineBusy(false);
+      onlineBusy(false, syncOnline);
     }
   }
 
-  async function publishToSheet(): Promise<void> {
-    if (!confirm(`לפרסם את הציונים ללשונית "${meta.sheetName}" בגיליון הקורס?`)) return;
-    onlineBusy(true);
+  const REFUSED = 'בגיליון המקוון יש שינויים שלא סונכרנו – סנכרנו לפני פרסום';
+
+  /**
+   * Writes the grades to the tab (`force`: also over changes made online, which are lost); shows the result with a
+   * link to the tab, or the online changes when refused.
+   */
+  async function publish(force: boolean): Promise<void> {
     try {
       await sync.flush();
-      const r = await api<{ url: string; rows: number; kept: number; created: boolean }>('POST', `${apiBase}/online/publish`);
-      hideOnline();
-      toast(`${r.created ? 'נוספה לשונית' : 'הלשונית עודכנה'}: ${r.rows} שורות${r.kept ? ` (${r.kept} שורות שנוספו בגיליון נשמרו)` : ''}`);
+      const r = await api<{ url: string; rows: number; kept: number; created: boolean }>('POST', `${apiBase}/online/publish${force ? '?force=1' : ''}`);
+      // Stays until closed, with the link to the tab to see the result.
+      showOnline(
+        [
+          el('p', {}, `${r.created ? `נוספה לשונית "${meta.sheetName}"` : `הלשונית "${meta.sheetName}" עודכנה`}: ${r.rows} שורות${r.kept ? ` (${r.kept} שורות שנוספו בגיליון נשמרו)` : ''}.`),
+          el('div', { class: 'actions' }, tabLink(r.url, 'צפייה בלשונית בגיליון'), el('button', { class: 'btn small ghost', type: 'button', 'data-k': 'online-close', onclick: hideOnline }, 'סגירה')),
+        ],
+        true,
+      );
     } catch (error) {
+      // Changed online since the preview: the dialog closes and the changes are shown to sync.
       const data = error instanceof ApiError ? (error.data as OnlineState | undefined) : undefined;
-      if (data?.changedOnline && data.changes) showOnlineChanges('בגיליון המקוון יש שינויים שלא סונכרנו – סנכרנו לפני פרסום', data);
-      else toast(messageOf(error, 'הפרסום נכשל'));
+      if (!data?.changedOnline || !data.changes) throw new Error(messageOf(error, 'הפרסום נכשל'));
+      showOnlineChanges(REFUSED, data, true);
+    }
+  }
+
+  /**
+   * Reads the tab and shows what a publish would change in it, in a dialog that publishes. `force` (from the banner
+   * of a refused publish): the dialog shows what would be written over the changes made online.
+   */
+  async function publishToSheet(force = false, button = publishOnline): Promise<void> {
+    onlineBusy(true, button);
+    try {
+      await sync.flush();
+      const preview = await api<OnlineState & { url: string; diff?: PublishDiff }>('GET', `${apiBase}/online/publish${force ? '?force=1' : ''}`);
+      if (preview.changedOnline && preview.changes) return showOnlineChanges(REFUSED, preview, true);
+      hideOnline();
+      openPublishDialog({ sheetName: meta.sheetName, url: preview.url, diff: preview.diff!, force, publish: () => publish(force) });
+    } catch (error) {
+      toast(messageOf(error, 'קריאת הגיליון נכשלה'));
     } finally {
-      onlineBusy(false);
+      onlineBusy(false, button);
     }
   }
 

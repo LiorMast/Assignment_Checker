@@ -44,7 +44,26 @@ code { direction: ltr; unicode-bidi: isolate; font-size: 0.875em; background: va
 .btn.ghost { border-color: transparent; background: none; }
 .btn.ghost:hover:not(:disabled) { background: var(--sunken); border-color: transparent; }
 .btn.danger { color: var(--bad); }
+.btn.primary.danger { background: var(--bad); border-color: var(--bad); color: var(--on-accent); }
 .btn svg { width: 16px; height: 16px; flex: none; }
+/* The spinner: a busy button (setBusy) shows it in place of its icon, a loading page (main[aria-busy]) below its title. */
+.spinner, .btn[aria-busy=true]::before, .job-status.running::before, main[aria-busy=true]::after {
+  content: ''; display: inline-block; width: .75em; height: .75em; flex: none; border-radius: 50%;
+  border: 2px solid currentColor; border-inline-end-color: transparent; animation: spin .75s linear infinite;
+}
+.btn[aria-busy=true] { cursor: progress; opacity: .75; }
+.btn[aria-busy=true] svg { display: none; }
+.loading { display: flex; align-items: center; gap: 8px; }
+/* Shown only when the page takes a moment, so quick loads don't flash. */
+main[aria-busy=true]::after {
+  display: block; width: 18px; height: 18px; margin: 40px auto; border-width: 2px; color: var(--muted);
+  animation: spin .75s linear infinite, appear .2s .3s backwards;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .btn[aria-busy=true]::before, .job-status.running::before, main[aria-busy=true]::after { animation-duration: 2s; }
+}
 .icon-btn {
   display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; border: 0; background: none;
   color: var(--muted); cursor: pointer; flex: none;
@@ -56,7 +75,6 @@ code { direction: ltr; unicode-bidi: isolate; font-size: 0.875em; background: va
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 0;
 }
 .field:hover { border-color: color-mix(in srgb, var(--muted) 60%, var(--line)); }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); display: inline-block; }
 
 /* Header */
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
@@ -68,6 +86,7 @@ h1 { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 700; text-wrap:
 .warning {
   margin: 0 0 16px; padding: 12px 14px; border-radius: 10px; background: var(--warn-soft); color: var(--warn);
 }
+.warning.done { background: var(--good-soft); color: var(--good); }
 .banner {
   display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
   margin: 0 0 16px; padding: 10px 14px; border-radius: 10px; background: var(--edit-soft); color: var(--edit);
@@ -353,7 +372,7 @@ main > h1:first-child { margin-bottom: 16px; }
 .opt { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
 .opt:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 8px; }
 .step .actions { min-height: 34px; }
-.job-status { font-size: 14px; color: var(--muted); }
+.job-status { font-size: 14px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 .job-status.done { color: var(--good); }
 .job-status.failed { color: var(--bad); }
 .job-status.stopped { color: var(--warn); }
@@ -393,6 +412,11 @@ main > h1:first-child { margin-bottom: 16px; }
 .import-items { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .import-dialog { width: min(640px, calc(100vw - 32px)); }
 .import-dialog .dlg-foot { grid-template-columns: 1fr auto auto; }
+.publish-dialog { width: min(860px, calc(100vw - 32px)); }
+.publish-dialog h3 { font-size: 15px; margin: 16px 0 6px; }
+.diff { margin-bottom: 8px; }
+.diff ins { text-decoration: none; color: var(--good); font-weight: 600; }
+.diff del { color: var(--bad); }
 .tools[hidden] { display: none; }
 
 /* Group page and the submissions tab */

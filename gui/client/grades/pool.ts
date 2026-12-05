@@ -28,7 +28,7 @@ export function createPool({ model, changed, showGroups }: PoolOptions): Pool {
   let sort: { key: SortKey; dir: number } = { key: 'no', dir: 1 };
   let focus: number | undefined;
 
-  const search = el('input', { class: 'field', type: 'search', id: 'pool-search', placeholder: 'חיפוש הערה: מספר או טקסט', 'aria-label': 'חיפוש הערה' });
+  const search = el('input', { class: 'field', type: 'search', id: 'pool-search', placeholder: 'חיפוש הערה: מספר, כמה מספרים (12, 15) או טקסט', 'aria-label': 'חיפוש הערה' });
   const onlyUsed = el('input', { type: 'checkbox', id: 'pool-used' });
   const header = (key: SortKey, label: string, cls?: string) => el('th', { 'data-sort': key, class: cls }, el('button', { type: 'button' }, label));
   const head = el(
@@ -148,6 +148,8 @@ export function createPool({ model, changed, showGroups }: PoolOptions): Pool {
       .filter((c) => {
         if (onlyUsed.checked && !model.view.uses.get(c.no)) return false;
         if (!q) return true;
+        // "12, 15" (as in the "מספרי הערות" column) is exactly those comments.
+        if (/^[#\d\s,]+$/.test(q) && q.includes(',')) return q.split(',').some((n) => n.replace(/[#\s]/g, '') === String(c.no));
         // "#12" is exactly comment 12, "12" every number that starts with it.
         if (/^#\s*\d+$/.test(q)) return c.no === Number(q.replace(/[#\s]/g, ''));
         return /^\d+$/.test(q) ? String(c.no).startsWith(q) : c.text.toLowerCase().includes(q);

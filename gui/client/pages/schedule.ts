@@ -5,7 +5,7 @@
  */
 import { lateFromText, nextExerciseDates, normalizeRow, planSchedule, type InUse, type ScheduleRow } from '../../../grader/schedule-text';
 import { api, ApiError } from '../api';
-import { el, icon, num, toast } from '../dom';
+import { el, icon, num, setBusy, toast } from '../dom';
 import { onEvent } from '../events';
 
 interface ScheduleState {
@@ -152,12 +152,14 @@ export async function schedulePage(main: HTMLElement): Promise<() => void> {
     f.title.select();
   });
   save.addEventListener('click', async () => {
-    save.disabled = true;
+    setBusy(save, true);
     try {
       saved = await api<ScheduleState>('PUT', '/api/schedule', { base: saved.version, rows: current() });
+      setBusy(save, false);
       render();
       toast('לוח הזמנים נשמר');
     } catch (e) {
+      setBusy(save, false);
       if (e instanceof ApiError && e.status === 409) banner.hidden = false;
       toast(e instanceof Error ? e.message : String(e));
       update();

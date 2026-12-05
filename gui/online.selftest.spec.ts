@@ -6,7 +6,7 @@ import { C } from '../exercises/ex1/comments';
 import { exercises } from '../exercises/registry';
 import type { GradeEdits } from '../grader/apply-edits';
 import { shownValue } from '../grader/google-sheets';
-import { keepOnlineRows, newTabIndex, normalizeGrid, publishedValues, publishRequests } from '../grader/online-sheet';
+import { keepOnlineRows, newTabIndex, normalizeGrid, publishDiff, publishedValues, publishRequests } from '../grader/online-sheet';
 import { publishGrid } from '../grader/output';
 import { spreadsheetIdOf } from '../grader/settings';
 import { compareSheet, type Grid } from '../grader/sheet-changes';
@@ -114,6 +114,33 @@ test.describe('online sheet (pure parts)', () => {
     expect(kept.rows.at(-1)).toEqual([555555556, 'לא הוגש', '201']);
     expect(kept.table.at(-1)).toEqual([201, 'הערה מהגיליון', 0]);
   });
+
+  test("a publish's preview lists only what it would change", () => {
+    const grid = publishGrid(ex, ex1Results());
+    expect(publishDiff(publishedValues(grid), grid)).toEqual({ newTab: false, rows: [], comments: [] });
+    const fresh = publishDiff(undefined, grid);
+    expect(fresh.newTab).toBe(true);
+    expect(fresh.rows.every((r) => r.added)).toBe(true);
+    expect(fresh.rows).toHaveLength(grid.rows.length);
+
+    // Online: one grade and one comment's points changed, numbers written in another order, a row and a comment more.
+    const online = publishedValues(grid);
+    const [id, grade] = grid.rows[0];
+    online[2] = [id, Number(grade) - 5, online[2][2], undefined, ...online[2].slice(4)];
+    online[3][6] = 9;
+    const listed = online.findIndex((r) => String(r[2] ?? '').includes(','));
+    if (listed > 0) online[listed][2] = String(online[listed][2]).split(',').reverse().join(',');
+    online.push([555555556, 90, '', undefined, 299, 'הערה ישנה', 1]);
+    const diff = publishDiff(online, grid);
+    expect(diff.rows).toEqual([
+      { id: String(id), grade: [String(Number(grade) - 5), String(grade)] },
+      { id: '555555556', removed: true, grade: ['90', ''] },
+    ]);
+    expect(diff.comments).toEqual([
+      { no: grid.table[1][0], points: ['9', String(grid.table[1][2])] },
+      { no: 299, removed: true, text: ['הערה ישנה', ''], points: ['1', ''] },
+    ]);
+  });
 });
 
 test.describe('online sheet (control panel)', () => {
@@ -198,6 +225,11 @@ test.describe('online sheet (control panel)', () => {
       { name: 'cgroup01', removed: [no('BOX_NO_LIST')], added: [] },
       { name: '444444442', removed: [], added: [], grade: 77 },
     ]);
+    // The preview says the same; forced, it lists what would be written over the changes made online.
+    expect((await call('GET', '/api/exercises/ex1/online/publish')).body.changedOnline).toBe(true);
+    const forced = await call('GET', '/api/exercises/ex1/online/publish?force=1');
+    expect(forced.body.changedOnline).toBe(false);
+    expect(forced.body.diff.rows).toContainEqual(expect.objectContaining({ id: '444444442', grade: ['77', expect.any(String)] }));
   });
 
   test('sync makes the local grades follow the sheet, and then publishing is allowed', async () => {
@@ -207,7 +239,10 @@ test.describe('online sheet (control panel)', () => {
     expect(edits().groups?.cgroup01?.flags).toEqual({ [no('BOX_NO_LIST')]: null });
     expect(edits().groups?.['444444442']?.grade).toBe(77);
     expect((await call('GET', '/api/exercises/ex1/online')).body).toMatchObject({ changedOnline: false, changes: { groups: [], comments: [] } });
-    expect((await call('POST', '/api/exercises/ex1/online/publish')).status).toBe(200);
+    // A rebuild of the reports running at the same moment (after a save) is waited for, not a "busy" refusal.
+    const [rebuild, publish] = await Promise.all([call('POST', '/api/exercises/ex1/rebuild', {}), call('POST', '/api/exercises/ex1/online/publish')]);
+    expect(rebuild.status).toBe(200);
+    expect(publish.status).toBe(200);
   });
 
   test('a comment added online, a grade back to the deductions and a row the app has no data for', async () => {
@@ -286,17 +321,26 @@ test.describe('online sheet (pages)', () => {
   });
 
   test('grades tab: publish, then a change online is shown and synced', async ({ page }) => {
-    page.on('dialog', (d) => void d.accept());
     await page.goto(`${server.url}/#/ex/ex1/grades`);
     const publish = page.locator('#publish-online');
     await expect(publish).toBeEnabled();
+    // The dialog first shows what the publish would write: here a new tab.
     await publish.click();
+    const dialog = page.locator('#publish-dialog');
+    await expect(dialog).toContainText('היא תתווסף');
+    await dialog.locator('[data-k="publish-confirm"]').click();
+    await expect(dialog).toHaveCount(0);
     await expect.poll(() => fake.tabTitles()).toEqual([TAB]);
+    // The result stays, with a link to the tab.
+    const box = page.locator('#online');
+    await expect(box).toContainText('נוספה לשונית');
+    await expect(box.locator('[data-k="online-link"]')).toHaveAttribute('href', /#gid=\d+$/);
+    await box.locator('[data-k="online-close"]').click();
+    await expect(box).toBeHidden();
 
     const row = fake.values(TAB).findIndex((r) => r[0] === 444444442);
     fake.set(TAB, row, 1, 77);
     await publish.click();
-    const box = page.locator('#online');
     await expect(box).toContainText('שינויים שלא סונכרנו');
     await expect(box.locator('[data-group="444444442"]')).toContainText('ציון 77');
     await box.locator('[data-k="online-apply"]').click();
@@ -304,5 +348,31 @@ test.describe('online sheet (pages)', () => {
     const item = page.locator('.item').filter({ has: page.locator('.name', { hasText: '444444442' }) });
     await item.locator('.head').click();
     await expect(item.locator('[data-k="grade"]')).toHaveValue('77');
+
+    // A grade changed here: the dialog lists it before it is written.
+    await item.locator('[data-k="grade"]').fill('80');
+    await item.locator('[data-k="grade"]').press('Tab');
+    await publish.click();
+    await expect(dialog.locator('[data-k="publish-rows"] tr[data-id="444444442"]')).toContainText('77');
+    await expect(dialog.locator('[data-k="publish-rows"] tr[data-id="444444442"]')).toContainText('80');
+    await dialog.locator('[data-k="publish-confirm"]').click();
+    await expect(box).toContainText('עודכנה');
+    expect(fake.values(TAB)[row][1]).toBe(80);
+
+    // Changed online again: the refused publish offers to write over it, and the dialog warns what is lost.
+    fake.set(TAB, row, 1, 60);
+    await publish.click();
+    await expect(box).toContainText('שינויים שלא סונכרנו');
+    await box.locator('[data-k="online-force"]').click();
+    await expect(dialog.locator('[data-k="publish-force"]')).toBeVisible();
+    await expect(dialog.locator('[data-k="publish-rows"] tr[data-id="444444442"]')).toContainText('60');
+    await dialog.locator('[data-k="publish-confirm"]').click();
+    await expect(box).toContainText('עודכנה');
+    expect(fake.values(TAB)[row][1]).toBe(80);
+    // Written over: the next publish is not refused.
+    await publish.click();
+    await expect(dialog.locator('[data-k="publish-force"]')).toHaveCount(0);
+    await expect(dialog).toContainText('כבר מציגה');
+    await dialog.getByRole('button', { name: 'ביטול' }).click();
   });
 });

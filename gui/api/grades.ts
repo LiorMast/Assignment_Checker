@@ -94,6 +94,7 @@ export function registerGradesApi(router: Router, hub: EventHub, rebuilder: Rebu
 
   router.add('POST', '/api/exercises/:ex/excel-import', async (_req, res, params) => {
     const info = exerciseOf(params.ex);
+    await rebuilder.settled(info.key);
     if (lockedBy(info.key)) throw BUSY;
     refuseWhileOpen(info.key);
     const results = loadAutomaticResults(info.key);

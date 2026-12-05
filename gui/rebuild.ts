@@ -39,8 +39,8 @@ const BLOCKED_MESSAGE = {
 export class Rebuilder {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
-  /** Exercises being rebuilt by this process (the file lock can't tell two of our own rebuilds apart). */
-  private readonly running = new Set<string>();
+  /** Exercises being rebuilt by this process, and the work (the file lock can't tell two of our own rebuilds apart). */
+  private readonly running = new Map<string, Promise<void>>();
 
   constructor(
     private readonly hub: EventHub,
@@ -78,7 +78,8 @@ export class Rebuilder {
       console.log(busyMessage(exercise, lock.heldBy));
       return 'busy';
     }
-    this.running.add(exercise);
+    let done!: () => void;
+    this.running.set(exercise, new Promise<void>((resolve) => (done = resolve)));
     try {
       const report = await writeOutputs(resultsDir(exercise), info, loadAutomaticResults(exercise), { overwriteExcel: opts.overwriteExcel });
       if (report.failed.length) this.hub.broadcast({ type: 'rebuild', exercise, state: 'failed', message: failedSummary(report.failed) });
@@ -88,7 +89,16 @@ export class Rebuilder {
     } finally {
       this.running.delete(exercise);
       lock.release();
+      done();
     }
+  }
+
+  /**
+   * Waits for this process's rebuild of the exercise when one runs: it takes a moment, so an action that needs the
+   * lock (a sync, a publish, an Excel import) waits for it instead of failing. A grade or fetch is not waited for.
+   */
+  async settled(exercise: string): Promise<void> {
+    await this.running.get(exercise);
   }
 
   /** Cancels the pending countdowns; later calls to `schedule` do nothing. */

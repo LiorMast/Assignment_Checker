@@ -116,8 +116,12 @@ function render(): void {
   };
   try {
     const result = (route?.page ?? notFound)(main, params);
-    if (result instanceof Promise) result.then(done, (error) => showError(main, error));
-    else done(result);
+    if (result instanceof Promise) {
+      main.setAttribute('aria-busy', 'true');
+      result
+        .then(done, (error) => showError(main, error))
+        .finally(() => main.removeAttribute('aria-busy'));
+    } else done(result);
   } catch (error) {
     showError(main, error);
   }

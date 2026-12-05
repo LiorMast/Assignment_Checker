@@ -2,13 +2,14 @@ import { exercises, type ExerciseInfo } from '../../exercises/registry';
 import { loadEdits, saveEdits, type GradeEdits } from '../../grader/edits';
 import { findTab, serviceAccount, sheetsClient, SheetsError, type SheetsClient, type Tab } from '../../grader/google-sheets';
 import { lockedBy } from '../../grader/lock';
-import { keepOnlineRows, loadSnapshot, normalizeGrid, publishedValues, publishRequests, newTabIndex, sameGrid, saveSnapshot } from '../../grader/online-sheet';
-import { publishGrid } from '../../grader/output';
+import { keepOnlineRows, loadSnapshot, normalizeGrid, publishDiff, publishedValues, publishRequests, newTabIndex, sameGrid, saveSnapshot } from '../../grader/online-sheet';
+import { publishGrid, type PublishGrid } from '../../grader/output';
 import { loadSettings, saveSettings, spreadsheetIdOf, type Settings } from '../../grader/settings';
 import { changesToEdits, compareSheet, isEmptyChanges, type Grid, type SheetChanges } from '../../grader/sheet-changes';
 import type { StudentResult } from '../../grader/types';
 import type { EventHub } from '../events';
-import { exerciseParam, HttpError, readJson, sendJson, type Router } from '../http';
+import { exerciseParam, HttpError, readJson, requestUrl, sendJson, type Router } from '../http';
+import type { IncomingMessage } from 'node:http';
 import { loadAutomaticResults, type Rebuilder } from '../rebuild';
 
 /**
@@ -102,6 +103,35 @@ function currentEdits(key: string): GradeEdits | undefined {
   }
 }
 
+/** What a publish of the exercise would write, and whether the guard refuses it (the tab changed online). */
+interface PublishPlan {
+  online: Online;
+  /** The rows of the local results only (without the rows kept from the tab). */
+  local: PublishGrid;
+  grid: PublishGrid;
+  changed: boolean;
+  changes: () => SheetChanges | null;
+}
+
+async function planPublish(info: ExerciseInfo): Promise<PublishPlan> {
+  const automatic = loadAutomaticResults(info.key);
+  const edits = currentEdits(info.key);
+  const online = await readOnline(info);
+  const local = publishGrid(info, automatic, edits);
+  return {
+    online,
+    local,
+    grid: online.tab ? keepOnlineRows(local, online.grid) : local,
+    changed: changedOnline(info, online, automatic, edits),
+    changes: () => onlineChanges(info, online, automatic, edits),
+  };
+}
+
+const REFUSED = 'בגיליון המקוון יש שינויים שלא סונכרנו – סנכרנו לפני פרסום';
+
+/** `?force=1`: publish over the changes made online (they are lost), skipping the guard. */
+const forced = (req: IncomingMessage) => requestUrl(req).searchParams.get('force') === '1';
+
 /** A sheet ID for a new tab that no tab has. */
 function freeSheetId(tabs: Tab[]): number {
   const taken = new Set(tabs.map((t) => t.sheetId));
@@ -165,6 +195,7 @@ export function registerOnlineApi(router: Router, hub: EventHub, rebuilder: Rebu
 
   router.add('POST', '/api/exercises/:ex/online/sync', async (_req, res, params) => {
     const info = exerciseOf(params.ex);
+    await rebuilder.settled(info.key);
     if (lockedBy(info.key)) throw BUSY;
     const automatic = loadAutomaticResults(info.key);
     const edits = currentEdits(info.key);
@@ -188,22 +219,24 @@ export function registerOnlineApi(router: Router, hub: EventHub, rebuilder: Rebu
     sendJson(res, 200, { groups: changes.groups.length, comments: changes.comments.length, warnings: changes.warnings, blocked: !!changes.blocking });
   });
 
-  router.add('POST', '/api/exercises/:ex/online/publish', async (_req, res, params) => {
+  // The preview of a publish: what it would change in the tab, or the changes made online that refuse it.
+  router.add('GET', '/api/exercises/:ex/online/publish', async (req, res, params) => {
     const info = exerciseOf(params.ex);
+    const { online, grid, changed, changes } = await planPublish(info);
+    const url = tabUrl(online.id, online.tab?.sheetId);
+    if (changed && !forced(req)) sendJson(res, 200, { url, changedOnline: true, changes: changes() });
+    else sendJson(res, 200, { url, changedOnline: false, diff: publishDiff(online.tab ? online.grid : undefined, grid) });
+  });
+
+  router.add('POST', '/api/exercises/:ex/online/publish', async (req, res, params) => {
+    const info = exerciseOf(params.ex);
+    await rebuilder.settled(info.key);
     if (lockedBy(info.key)) throw BUSY;
-    const automatic = loadAutomaticResults(info.key);
-    const edits = currentEdits(info.key);
-    const online = await readOnline(info);
-    if (changedOnline(info, online, automatic, edits)) {
-      sendJson(res, 409, {
-        error: 'בגיליון המקוון יש שינויים שלא סונכרנו – סנכרנו לפני פרסום',
-        changedOnline: true,
-        changes: onlineChanges(info, online, automatic, edits),
-      });
+    const { online, local, grid, changed, changes } = await planPublish(info);
+    if (changed && !forced(req)) {
+      sendJson(res, 409, { error: REFUSED, changedOnline: true, changes: changes() });
       return;
     }
-    const local = publishGrid(info, automatic, edits);
-    const grid = online.tab ? keepOnlineRows(local, online.grid) : local;
     const title = online.tab?.title ?? info.sheetName;
     const sheetId = online.tab?.sheetId ?? freeSheetId(online.tabs);
     const target = online.tab ? { existing: online.tab, oldRows: online.grid.length } : { add: { title, index: newTabIndex(online.tabs, title), sheetId } };

@@ -1,6 +1,6 @@
 /** The settings page: Gmail status (never the values), the online grades sheet, the roster source, the LAN addresses (with the WSL steps) and the self-test. */
 import { api, ApiError } from '../api';
-import { el, toast, type Child } from '../dom';
+import { el, setBusy, toast, type Child } from '../dom';
 
 interface Settings {
   gmail: { user: boolean; password: boolean };
@@ -26,26 +26,28 @@ function sheetLink(field: 'onlineSheet' | 'lastYearSheet', label: string, value:
   const result = el('p', { class: 'sub', 'aria-live': 'polite', 'data-k': `${field}-result` });
   const save = el('button', { class: 'btn primary', type: 'button', 'data-k': `${field}-save` }, 'שמירה');
   const check = el('button', { class: 'btn', type: 'button', 'data-k': `${field}-check` }, 'בדיקת חיבור');
-  const busy = async (run: () => Promise<void>) => {
+  const busy = async (button: HTMLButtonElement, run: () => Promise<void>) => {
     save.disabled = check.disabled = true;
+    setBusy(button, true);
     try {
       await run();
     } catch (e) {
       result.textContent = messageOf(e);
       result.className = 'error';
     } finally {
+      setBusy(button, false);
       save.disabled = check.disabled = false;
     }
   };
   save.addEventListener('click', () =>
-    busy(async () => {
+    busy(save, async () => {
       await api('PUT', '/api/settings', { [field]: input.value.trim() || null });
       result.className = 'sub';
       result.textContent = 'נשמר';
     }),
   );
   check.addEventListener('click', () =>
-    busy(async () => {
+    busy(check, async () => {
       const r = await api<{ title: string; tabs: string[] }>('POST', '/api/settings/online-check', { which: field });
       result.className = 'sub';
       result.textContent = `מחובר: "${r.title}" (${r.tabs.length} לשוניות: ${r.tabs.join(', ')})`;
@@ -95,14 +97,14 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   const gmailOk = s.gmail.user && s.gmail.password;
   const selftest = el('button', { class: 'btn', type: 'button' }, 'בדיקה עצמית');
   selftest.addEventListener('click', async () => {
-    selftest.disabled = true;
+    setBusy(selftest, true);
     try {
       await api('POST', '/api/jobs', { kind: 'selftest' });
       toast('הבדיקה העצמית התחילה');
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
     } finally {
-      selftest.disabled = false;
+      setBusy(selftest, false);
     }
   });
   main.append(

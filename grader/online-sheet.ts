@@ -217,3 +217,77 @@ export function keepOnlineRows(grid: PublishGrid, online: Grid): PublishGrid {
     .map((row): PublishGrid['table'][number] => [row[4] as number, String(row[5] ?? ''), row[6] ?? '']);
   return { ...grid, rows: [...grid.rows, ...rows], table: [...grid.table, ...table].sort((a, b) => a[0] - b[0]) };
 }
+
+/** One student's row as a publish would change it: [before, after] of what differs (an added row has no before). */
+export interface PublishRowChange {
+  id: string;
+  added?: boolean;
+  removed?: boolean;
+  grade?: [string, string];
+  numbers?: [string, string];
+}
+
+/** One comment of the tab's table as a publish would change it. */
+export interface PublishCommentChange {
+  no: number;
+  added?: boolean;
+  removed?: boolean;
+  text?: [string, string];
+  points?: [string, string];
+}
+
+/** What publishing `grid` would change in the tab (`online` undefined: the tab is new). */
+export interface PublishDiff {
+  newTab: boolean;
+  rows: PublishRowChange[];
+  comments: PublishCommentChange[];
+}
+
+const shown = (v: unknown) => (v === undefined || v === null ? '' : String(v).trim());
+/** Comment numbers in a fixed order, so writing "105,205" over "205,105" is no change. */
+const numbersShown = (v: unknown) =>
+  shown(v)
+    .split(',')
+    .map((n) => n.trim())
+    .filter(Boolean)
+    .sort((a, b) => Number(a) - Number(b))
+    .join(',');
+
+/** Pairs the old and new rows by their first cell and lists what differs in the next cells (`fields`: each one's name and shown text). */
+function diffRows<K extends string | number, C>(
+  before: Map<K, unknown[]>,
+  after: [K, unknown, unknown][],
+  fields: [string, (v: unknown) => string][],
+  make: (key: K) => C,
+): C[] {
+  const changes: C[] = [];
+  const left = new Map(before);
+  const pair = (key: K, old: unknown[] | undefined, next: unknown[] | undefined) => {
+    const change = make(key) as Record<string, unknown>;
+    if (!old) change.added = true;
+    if (!next) change.removed = true;
+    fields.forEach(([name, show], i) => {
+      const a = old ? show(old[i + 1]) : '';
+      const b = next ? show(next[i + 1]) : '';
+      if (a !== b) change[name] = [a, b];
+    });
+    if (Object.keys(change).length > 1) changes.push(change as C);
+  };
+  for (const row of after) {
+    pair(row[0], left.get(row[0]), row);
+    left.delete(row[0]);
+  }
+  for (const [key, old] of left) pair(key, old, undefined);
+  return changes;
+}
+
+export function publishDiff(online: Grid | undefined, grid: PublishGrid): PublishDiff {
+  const body = (online ?? []).slice(2);
+  const rows = new Map(body.filter((r) => shown(r[0])).map((r) => [shown(r[0]), r.slice(0, 3)]));
+  const table = new Map(body.filter((r) => /^\d+$/.test(shown(r[4]))).map((r) => [Number(shown(r[4])), r.slice(4, 7)]));
+  return {
+    newTab: !online,
+    rows: diffRows(rows, grid.rows.map(([id, grade, n]) => [shown(id), grade, n]), [['grade', shown], ['numbers', numbersShown]], (id): PublishRowChange => ({ id })),
+    comments: diffRows(table, grid.table, [['text', shown], ['points', shown]], (no): PublishCommentChange => ({ no })),
+  };
+}

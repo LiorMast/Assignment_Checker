@@ -2,7 +2,7 @@
 import type { RosterStudent } from '../../../grader/roster';
 import type { GroupDetail, GroupExercise, Hint } from '../../status';
 import { api } from '../api';
-import { el, fmt, toast, type Child } from '../dom';
+import { el, fmt, setBusy, toast, type Child } from '../dom';
 import { onEvent } from '../events';
 import { errorText, exerciseSelect, type RosterState } from './groups';
 
@@ -25,14 +25,14 @@ interface Ctx {
 
 /** Runs an action; its failure becomes a toast (the server's Hebrew message) instead of an unhandled rejection. */
 async function attempt(button: HTMLButtonElement | undefined, fn: () => Promise<unknown>, done?: string): Promise<void> {
-  if (button) button.disabled = true;
+  if (button) setBusy(button, true);
   try {
     await fn();
     if (done) toast(done);
   } catch (e) {
     toast(errorText(e));
   } finally {
-    if (button?.isConnected) button.disabled = false;
+    if (button?.isConnected) setBusy(button, false);
   }
 }
 

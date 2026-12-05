@@ -125,6 +125,16 @@ export function swap(old: Element, next: Element): void {
   }
 }
 
+/** A line saying something is loading, with the spinner (replaced by the content when it arrives). */
+export const loading = (text: string): HTMLParagraphElement => el('p', { class: 'placeholder loading', role: 'status' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), text);
+
+/** Shows that `button`'s action is running: disabled, with a spinner in place of its icon (app.css `[aria-busy]`). */
+export function setBusy(button: HTMLButtonElement, on: boolean): void {
+  button.disabled = on;
+  if (on) button.setAttribute('aria-busy', 'true');
+  else button.removeAttribute('aria-busy');
+}
+
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** A short message at the bottom of the screen (the element is created on first use). */

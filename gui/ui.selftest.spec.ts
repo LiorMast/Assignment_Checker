@@ -154,6 +154,12 @@ test.describe('grades tab', () => {
       await page.click('#pool th[data-sort=uses] button');
       await expect(page.locator('#pool th[data-sort=uses]')).toHaveAttribute('aria-sort', 'descending');
       await expect(page.locator('#pool-rows .uses').first()).toContainText('קבוצ');
+      // Several numbers, separated by commas: exactly those comments.
+      await fill(page.locator('#pool-search'), `${no('NO_HEADER')}, #201,`);
+      await expect(page.locator('#pool-rows tr')).toHaveCount(2);
+      await expect(page.locator(`#pool-rows [data-k="ct-${no('NO_HEADER')}"]`)).toBeVisible();
+      await expect(page.locator('#pool-rows [data-k="ct-201"]')).toBeVisible();
+      await fill(page.locator('#pool-search'), '');
       await page.click('#pool-close');
       await fill(field('444444442', 'add'), '201');
       await field('444444442', 'add').press('Enter');
@@ -638,6 +644,8 @@ test.describe('group page', () => {
     await card.locator('input[name="email"]').fill('New@Example.com');
     await card.getByRole('button', { name: 'שמירת פרטים' }).click();
     await expect.poll(() => roster()[0].email).toBe('new@example.com');
+    // The page redraws after the save: typing into the add form before that would be wiped.
+    await expect(card.locator('p').first()).toContainText('new@example.com');
     const add = page.locator('[data-role="add-student"]');
     await add.locator('input[name="name"]').fill('דנה דגן');
     await add.locator('input[name="id"]').fill('555555552');

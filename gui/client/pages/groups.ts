@@ -1,7 +1,7 @@
 /** The groups page: the roster list and the import from groups.xlsx (with a diff). A group's own page is group.ts. */
 import type { RosterDiffItem, RosterGroup } from '../../../grader/roster-file';
 import { api } from '../api';
-import { el, toast } from '../dom';
+import { el, setBusy, toast } from '../dom';
 import { onEvent } from '../events';
 
 export interface RosterState {
@@ -41,7 +41,7 @@ async function openImport(state: RosterState, bytes: Blob | undefined, done: () 
   const exercise = exerciseSelect(state, 'החל מתרגיל');
   const confirm = el('button', { class: 'btn primary', type: 'button' }, preview.baseline ? 'ייבוא' : 'החל את המסומנים');
   confirm.addEventListener('click', async () => {
-    confirm.disabled = true;
+    setBusy(confirm, true);
     try {
       await api('POST', '/api/roster/import/apply', {
         incoming: preview.incoming,
@@ -54,7 +54,7 @@ async function openImport(state: RosterState, bytes: Blob | undefined, done: () 
     } catch (e) {
       error.textContent = errorText(e);
       error.hidden = false;
-      confirm.disabled = false;
+      setBusy(confirm, false);
     }
   });
   const cancel = el('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'ביטול');

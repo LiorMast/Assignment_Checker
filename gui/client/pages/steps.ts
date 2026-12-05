@@ -2,7 +2,7 @@
 import type { JobKind, JobSummary } from '../../events';
 import type { ExerciseOverview } from '../../status';
 import { api, ApiError } from '../api';
-import { el, toast } from '../dom';
+import { el, setBusy, toast } from '../dom';
 import { onEvent } from '../events';
 
 interface Step {
@@ -122,7 +122,7 @@ function stepCard(step: Step, e: ExerciseOverview, state: PageState): HTMLElemen
   };
 
   start.addEventListener('click', async () => {
-    start.disabled = true;
+    setBusy(start, true);
     try {
       const started = await api<JobSummary>('POST', '/api/jobs', { kind: step.kind, exercise: e.key, options: options.read() });
       lines.length = 0;
@@ -134,16 +134,18 @@ function stepCard(step: Step, e: ExerciseOverview, state: PageState): HTMLElemen
       state.cards.forEach((c) => c.render());
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'ההפעלה נכשלה');
+    } finally {
+      setBusy(start, false);
       render();
     }
   });
   stop.addEventListener('click', () => {
     if (!current) return;
-    stop.disabled = true;
+    setBusy(stop, true);
     api('POST', `/api/jobs/${encodeURIComponent(current)}/stop`).then(
-      () => (stop.disabled = false),
+      () => setBusy(stop, false),
       (error: unknown) => {
-        stop.disabled = false;
+        setBusy(stop, false);
         toast(error instanceof ApiError ? error.message : 'העצירה נכשלה');
       },
     );
